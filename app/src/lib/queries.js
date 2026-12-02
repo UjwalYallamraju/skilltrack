@@ -25,11 +25,12 @@ export const useGoalUpdates = (goalIds) =>
 
 // Everything a lead screen needs, loaded in parallel and cached
 export function useTeamData() {
-  const r = [useProfiles(), useGroups(), useGoals(), useSolves(), useUpdates(), useLcSummary(), useActionItems()]
+  // LeetCode-only site: people, groups, solved problems and the LeetCode summary
+  const r = [useProfiles(), useGroups(), useSolves(), useLcSummary()]
   const error = r.find((x) => x.error)?.error
   const loading = r.some((x) => x.isLoading)
-  const [people, groups, goals, solves, updates, lc, actions] = r.map((x) => x.data)
-  return { loading, error, data: loading || error ? null : { people, groups, goals, solves, updates, lc, actions } }
+  const [people, groups, solves, lc] = r.map((x) => x.data)
+  return { loading, error, data: loading || error ? null : { people, groups, solves, lc, goals: [], updates: [], actions: [] } }
 }
 
 // Invalidate after a change. Pass keys to narrow it, or nothing to refresh all.
