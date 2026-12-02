@@ -210,4 +210,40 @@ function LogProblemDialog({ userId, onClose }) {
   )
 }
 
+// Problems solved, newest day first
+export function RecentProblems({ personId, solves, target }) {
+  const [limit, setLimit] = useState(10)
+  const map = new Map()
+  for (const s of solves.filter((x) => x.user_id === personId)) (map.get(s.solved_on) || map.set(s.solved_on, []).get(s.solved_on)).push(s)
+  const days = [...map.entries()].sort((a, b) => b[0].localeCompare(a[0]))
+  return (
+    <Card title="Recent problems" bodyClass="px-5 pb-4 pt-2">
+      {days.length === 0 ? <p className="m-0 text-sm text-muted py-2">No problems recorded yet.</p> : (
+        <>
+          <ol className="list-none p-0 m-0">
+            {days.slice(0, limit).map(([day, list]) => (
+              <li key={day} className="py-3 border-t border-line first:border-t-0 flex flex-wrap gap-x-4 gap-y-2">
+                <div className="w-[120px] flex-none">
+                  <div className="text-sm font-semibold">{fmtDate(day, { weekday: 'short', day: 'numeric', month: 'short' })}</div>
+                  <div className={`text-xs ${target && list.length >= target ? 'text-ok-fg' : 'text-muted'}`}>{list.length} problem{list.length === 1 ? '' : 's'}</div>
+                </div>
+                <ul className="list-none p-0 m-0 flex-1 min-w-[220px] flex flex-col gap-1.5">
+                  {list.map((p) => (
+                    <li key={p.id} className="flex items-center gap-2 text-sm min-w-0">
+                      <DifficultyTag level={p.difficulty} />
+                      <a href={`https://leetcode.com/problems/${p.problem_slug}/`} target="_blank" rel="noreferrer" className="text-ink truncate">{p.title}</a>
+                      {p.source === 'manual' && <span className="text-[11px] text-muted flex-none">manual</span>}
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ol>
+          {days.length > limit && <Button className="mt-2" size="sm" variant="secondary" onClick={() => setLimit((l) => l + 20)}>Show more</Button>}
+        </>
+      )}
+    </Card>
+  )
+}
+
 export { ExternalLink }
