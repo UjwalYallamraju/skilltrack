@@ -24,8 +24,8 @@ export default function Auth() {
     <div className="min-h-screen flex flex-wrap">
       <section className="flex-[1_1_420px] bg-night text-[#E6E8EE] p-10 md:p-16 flex flex-col justify-center gap-5">
         <div className="font-display font-bold text-[22px]">SkillTrack</div>
-        <h1 className="m-0 font-display text-4xl md:text-[44px] leading-tight text-white max-w-[520px]">Keep the whole training team learning, together.</h1>
-        <p className="m-0 text-base leading-relaxed text-[#B4B9C6] max-w-[480px]">Set upskilling goals in programming languages, full stack, GenAI, agentic AI and emerging tech. Log progress as you go, track daily LeetCode practice, and see what the rest of the team is learning.</p>
+        <h1 className="m-0 font-display text-4xl md:text-[44px] leading-tight text-white max-w-[520px]">Daily LeetCode practice for the whole training team.</h1>
+        <p className="m-0 text-base leading-relaxed text-[#B4B9C6] max-w-[480px]">Link your LeetCode profile and your solved problems sync automatically. Hit your daily target on weekdays, keep your streak going, and see how your group is doing.</p>
       </section>
       <section className="flex-[1_1_420px] flex flex-col items-center justify-center gap-4 px-6 py-12">
         <div role="tablist" aria-label="Account" className="grid grid-cols-2 gap-1 bg-[#E9ECF1] p-1 rounded-[10px] w-full max-w-[400px]">
