@@ -3,33 +3,21 @@ import { useNavigate } from 'react-router-dom'
 import { ArrowDown, ArrowUp, Download, Search, Users } from 'lucide-react'
 import { useMe } from '../lib/me'
 import { useTeamData } from '../lib/queries'
-import { attentionScore, buildIndex, groupsOf, personStats, QUIET_WEEKDAYS, relDay, scopeIds, teammateIds } from '../lib/insights'
+import { buildIndex, groupsOf, personStats, relDay, scopeIds, teammateIds } from '../lib/insights'
 import { download, toCsv } from '../lib/data'
 import { todayIST } from '../lib/dates'
 import { StreakPill, WeekBars } from '../components/leetcode'
 import { PersonLink } from '../components/people'
-import { Badge, Button, EmptyState, ErrorNote, PageHeader, PageSkeleton, ProgressBar } from '../components/ui'
+import { Button, EmptyState, ErrorNote, PageHeader, PageSkeleton } from '../components/ui'
 
 const COLS = [
   { id: 'name', label: 'Trainer', sort: (r) => (r.p.full_name || '').toLowerCase() },
   { id: 'today', label: 'Today', sort: (r) => (r.s.target ? r.s.today / r.s.target : -1), num: true },
   { id: 'streak', label: 'Streak', sort: (r) => r.s.streak, num: true },
   { id: 'week', label: 'Last 7 days', sort: (r) => r.s.week, num: true },
-  { id: 'goals', label: 'Goals', sort: (r) => r.s.goals.avgProgress ?? -1, num: true },
-  { id: 'active', label: 'Last active', sort: (r) => r.s.lastActive || '' },
-  { id: 'health', label: 'Needs', sort: (r) => r.score, num: true },
+  { id: 'total', label: 'Total solved', sort: (r) => r.s.totalSolved, num: true },
+  { id: 'active', label: 'Last solved', sort: (r) => r.s.lastActive || '' },
 ]
-
-function Health({ s }) {
-  const tags = []
-  if (s.goals.inReview.length) tags.push(<Badge key="r" tone="info">{s.goals.inReview.length} to approve</Badge>)
-  if (s.goals.overdue.length) tags.push(<Badge key="o" tone="bad">{s.goals.overdue.length} overdue</Badge>)
-  if (s.actions.overdue.length) tags.push(<Badge key="a" tone="bad">{s.actions.overdue.length} follow-up{s.actions.overdue.length > 1 ? 's' : ''} late</Badge>)
-  if (s.quiet >= QUIET_WEEKDAYS) tags.push(<Badge key="q" tone="warn">Quiet {s.quiet}d</Badge>)
-  if (s.goals.atRisk.length) tags.push(<Badge key="k" tone="warn">{s.goals.atRisk.length} at risk</Badge>)
-  if (!tags.length) return <Badge tone="ok">All good</Badge>
-  return <div className="flex flex-wrap gap-1">{tags}</div>
-}
 
 export default function Team() {
   const me = useMe()
@@ -37,7 +25,7 @@ export default function Team() {
   const { data, error } = useTeamData()
   const [q, setQ] = useState('')
   const [groupId, setGroupId] = useState('all')
-  const [sort, setSort] = useState({ id: me.isManager ? 'health' : 'name', dir: me.isManager ? -1 : 1 })
+  const [sort, setSort] = useState({ id: 'today', dir: -1 })
 
   const view = useMemo(() => {
     if (!data) return null
@@ -47,7 +35,7 @@ export default function Team() {
     const groups = me.isAdmin ? data.groups : data.groups.filter((g) => g.members.some((m) => m.user_id === me.profile.id))
     const rows = data.people.filter((p) => ids.has(p.id) || (!me.isManager && p.id === me.profile.id)).map((p) => {
       const s = personStats(p, idx)
-      return { p, s, score: attentionScore(s), groups: groupsOf(p.id, data.groups) }
+      return { p, s, groups: groupsOf(p.id, data.groups) }
     })
     return { rows, groups }
   }, [data, me])
@@ -68,9 +56,7 @@ export default function Team() {
       { label: 'Groups', get: (r) => r.groups.map((g) => g.name).join('; ') }, { label: 'LeetCode', get: (r) => r.p.leetcode_username || '' },
       { label: 'Daily target', get: (r) => r.s.target }, { label: 'Solved today', get: (r) => r.s.today }, { label: 'Streak', get: (r) => r.s.streak },
       { label: 'Last 7 days', get: (r) => r.s.week }, { label: 'Total solved', get: (r) => r.s.totalSolved },
-      { label: 'Active goals', get: (r) => r.s.goals.active.length }, { label: 'Avg progress %', get: (r) => r.s.goals.avgProgress ?? '' },
-      { label: 'Overdue goals', get: (r) => r.s.goals.overdue.length }, { label: 'Completed goals', get: (r) => r.s.goals.completed.length },
-      { label: 'Last active', get: (r) => r.s.lastActive || '' },
+      { label: 'Last solved', get: (r) => r.s.lastActive || '' },
     ]))
   }
   const th = (c) => (
@@ -85,7 +71,7 @@ export default function Team() {
 
   return (
     <>
-      <PageHeader title="Team" subtitle={me.isManager ? `${view.rows.length} people you look after` : 'Your groups at a glance'}
+      <PageHeader title="Trainers" subtitle={me.isManager ? `LeetCode for the ${view.rows.length} people you look after` : 'LeetCode across your groups'}
         actions={<Button variant="secondary" icon={Download} onClick={exportCsv}>Export CSV</Button>} />
 
       <div className="flex flex-wrap gap-2 mb-4">
@@ -119,16 +105,8 @@ export default function Team() {
                   </td>
                   <td className="px-4 py-3"><StreakPill streak={s.streak} /></td>
                   <td className="px-4 py-3"><div className="flex items-center gap-2"><WeekBars days={s.last7} target={s.target} /><span className="text-xs text-muted tabular-nums">{s.week}</span></div></td>
-                  <td className="px-4 py-3 min-w-[150px]">
-                    {s.goals.active.length ? (
-                      <div>
-                        <div className="flex items-center gap-2"><ProgressBar value={s.goals.avgProgress} /><span className="text-xs tabular-nums w-8">{s.goals.avgProgress}%</span></div>
-                        <div className="text-xs text-muted mt-0.5">{s.goals.active.length} active · {s.goals.completed.length} done</div>
-                      </div>
-                    ) : <span className="text-xs text-faint">{s.goals.completed.length ? `${s.goals.completed.length} done, none active` : 'No goals'}</span>}
-                  </td>
-                  <td className="px-4 py-3 text-sm text-muted whitespace-nowrap">{relDay(s.lastActive)}</td>
-                  <td className="px-4 py-3"><Health s={s} /></td>
+                  <td className="px-4 py-3 text-sm tabular-nums">{s.totalSolved}</td>
+                  <td className="px-4 py-3 text-sm text-muted whitespace-nowrap">{relDay(s.lastActive)}{!p.leetcode_username && <span className="block text-xs text-warn-fg">LeetCode not linked</span>}</td>
                 </tr>
               ))}
             </tbody>
@@ -145,8 +123,6 @@ export default function Team() {
                 <WeekBars days={s.last7} target={s.target} />
                 <span className="text-muted text-xs">{relDay(s.lastActive)}</span>
               </div>
-              {s.goals.active.length > 0 && <div className="flex items-center gap-2"><ProgressBar value={s.goals.avgProgress} /><span className="text-xs">{s.goals.avgProgress}%</span></div>}
-              <Health s={s} />
             </li>
           ))}
         </ul>

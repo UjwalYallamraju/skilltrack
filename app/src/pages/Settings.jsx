@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { Crown, Layers, Pencil, Plus, Search, Tags, Trash2, UserMinus, Users, TriangleAlert } from 'lucide-react'
+import { Crown, Layers, Pencil, Plus, Search, Trash2, UserMinus, Users, TriangleAlert } from 'lucide-react'
 import { useMe } from '../lib/me'
-import { useGroups, useProfiles, useSkillAreas } from '../lib/queries'
+import { useGroups, useProfiles } from '../lib/queries'
 import { ALLOWED_DOMAIN } from '../lib/supabase'
 import * as api from '../lib/data'
 import { fmtDate } from '../lib/dates'
@@ -17,17 +17,16 @@ export default function Settings() {
   const tab = loc.pathname.split('/')[2] || 'members'
   const tabs = [
     { id: 'members', label: 'Members', icon: Users },
-    ...(isAdmin ? [{ id: 'groups', label: 'Groups', icon: Layers }, { id: 'skills', label: 'Skill areas', icon: Tags }] : []),
+    ...(isAdmin ? [{ id: 'groups', label: 'Groups', icon: Layers }] : []),
   ]
   return (
     <>
-      <PageHeader title="Settings" subtitle={isAdmin ? 'People, groups and skill areas' : 'Daily targets for the people in your groups'} />
+      <PageHeader title="Settings" subtitle={isAdmin ? 'People, roles, groups and daily targets' : 'Daily targets for the people in your groups'} />
       <Tabs tabs={tabs} value={tab} onChange={(t) => nav(`/settings/${t}`)} className="mb-5" />
       <Routes>
         <Route index element={<Navigate to="members" replace />} />
         <Route path="members" element={<Members />} />
         {isAdmin && <Route path="groups" element={<Groups />} />}
-        {isAdmin && <Route path="skills" element={<SkillAreas />} />}
         <Route path="*" element={<Navigate to="members" replace />} />
       </Routes>
     </>
@@ -73,10 +72,10 @@ function Members() {
                 <td className="px-4 py-2.5 text-muted">{groupNames(p.id).join(', ') || <span className="text-faint">None</span>}</td>
                 <td className="px-4 py-2.5">{p.leetcode_username ? `@${p.leetcode_username}` : <span className="text-faint">Not linked</span>}</td>
                 <td className="px-4 py-2.5">
-                  <select className="input h-9 w-[110px]" value={p.daily_target} aria-label={`Daily target for ${p.full_name}`}
+                  {p.role === 'admin' ? <span className="text-faint">Not tracked</span> : <select className="input h-9 w-[110px]" value={p.daily_target} aria-label={`Daily target for ${p.full_name}`}
                     onChange={(e) => run(() => api.updateProfile(p.id, { daily_target: Number(e.target.value) }), 'Daily target saved', ['profiles', 'lcSummary'])}>
                     {Array.from({ length: 11 }, (_, i) => <option key={i} value={i}>{i === 0 ? 'None' : `${i} / day`}</option>)}
-                  </select>
+                  </select>}
                 </td>
                 <td className="px-4 py-2.5">
                   {me.isAdmin ? (
@@ -118,7 +117,7 @@ function Groups() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap justify-between items-center gap-3">
-        <p className="m-0 text-sm text-muted max-w-2xl">Trainers see teammates who share a group. Group leads get Today, Approvals and 1:1 tools for their members.</p>
+        <p className="m-0 text-sm text-muted max-w-2xl">Trainers see teammates who share a group. Group leads see their members' LeetCode and set their daily targets.</p>
         <Button icon={Plus} onClick={() => setEditing({})}>New group</Button>
       </div>
       {ungrouped.length > 0 && (
@@ -231,51 +230,11 @@ function AddMembers({ group, people, onClose }) {
   )
 }
 
-// ------------------------------------------------------------------ Skill areas
-function SkillAreas() {
-  const areas = useSkillAreas()
-  const run = useAction()
-  const { confirm, toast } = useFeedback()
-  const [name, setName] = useState('')
-  const [editing, setEditing] = useState(null)
-  if (areas.error) return <ErrorNote error={areas.error} />
-  if (!areas.data) return <PageSkeleton />
-  async function remove(a) {
-    if (!(await confirm({ title: `Delete “${a.name}”?`, message: 'This only works if no goals use it. Otherwise rename it.', confirmLabel: 'Delete', danger: true }))) return
-    try { await api.deleteSkillArea(a.id); await run(async () => {}, 'Skill area deleted', ['skillAreas']) }
-    catch (e) { toast(/foreign key/i.test(e.message) ? 'Some goals still use this skill area. Rename it instead.' : e.message, 'bad') }
-  }
-  return (
-    <div className="card p-5 flex flex-col gap-4 max-w-2xl">
-      <ul className="list-none p-0 m-0">
-        {areas.data.map((a) => (
-          <li key={a.id} className="flex items-center gap-2 py-2 border-t border-line first:border-t-0">
-            {editing?.id === a.id ? (
-              <form className="flex flex-1 gap-2" onSubmit={async (e) => { e.preventDefault(); if (await run(() => api.renameSkillArea(a.id, editing.name.trim()), 'Renamed', ['skillAreas', 'goals'])) setEditing(null) }}>
-                <input className="input h-9" value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} aria-label="Skill area name" autoFocus />
-                <Button size="sm" type="submit">Save</Button><Button size="sm" variant="ghost" type="button" onClick={() => setEditing(null)}>Cancel</Button>
-              </form>
-            ) : <>
-              <span className="flex-1 text-sm font-semibold">{a.name}</span>
-              <IconButton icon={Pencil} label={`Rename ${a.name}`} onClick={() => setEditing({ id: a.id, name: a.name })} />
-              <IconButton icon={Trash2} label={`Delete ${a.name}`} onClick={() => remove(a)} />
-            </>}
-          </li>
-        ))}
-      </ul>
-      <form className="flex gap-2" onSubmit={async (e) => { e.preventDefault(); if (name.trim() && await run(() => api.addSkillArea(name.trim(), areas.data.length + 1), 'Skill area added', ['skillAreas'])) setName('') }}>
-        <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="New skill area, e.g. Cloud & DevOps" aria-label="New skill area" />
-        <Button type="submit" variant="secondary" icon={Plus} disabled={!name.trim()}>Add</Button>
-      </form>
-    </div>
-  )
-}
-
 function RolesHelp() {
   const roles = [
-    { name: 'Trainer', who: 'Everyone', what: 'Sets their own goals, logs LeetCode, submits finished goals for approval, and sees teammates in their groups.' },
-    { name: 'Group lead', who: 'A trainer you mark as lead in Groups', what: 'Also gets Today, Approvals, 1:1 notes and LeetCode targets for the people in the groups they lead.' },
-    { name: 'Admin', who: 'Chosen in the Role column below', what: 'Sees everyone, manages groups and skill areas, changes roles, and can approve any goal.' },
+    { name: 'Trainer', who: 'Everyone', what: 'Tracks their own LeetCode and sees teammates in their groups.' },
+    { name: 'Group lead', who: 'A trainer you mark as lead in Groups', what: 'Sees everyone in the groups they lead, sets their daily targets and gets Reports.' },
+    { name: 'Admin', who: 'Chosen in the Role column below', what: 'Sees every trainer, manages groups and changes roles. Their own LeetCode is not tracked.' },
   ]
   return (
     <div className="card p-5 flex flex-col gap-3">
@@ -288,7 +247,7 @@ function RolesHelp() {
           </div>
         ))}
       </div>
-      <p className="m-0 text-[13px] text-muted">Admins and group leads are trainers too. Use the <b className="text-ink">Viewing as</b> menu at the bottom of the sidebar to switch to the trainer view and work on your own goals. Trainers join by signing up with their @{ALLOWED_DOMAIN} email.</p>
+      <p className="m-0 text-[13px] text-muted">Group leads are trainers too: they can use the <b className="text-ink">Viewing as</b> menu at the bottom of the sidebar to see their own LeetCode. Trainers join by signing up with their @{ALLOWED_DOMAIN} email.</p>
     </div>
   )
 }

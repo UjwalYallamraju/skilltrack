@@ -34,16 +34,19 @@ export function relDay(iso, today = todayIST()) {
 // Which people does this user look after?
 export function scopeIds(profile, data) {
   const { people, groups } = data
-  if (profile.role === 'admin') return new Set(people.filter((p) => p.id !== profile.id).map((p) => p.id))
+  // Admins aren't tracked, so they never appear in anyone's list
+  const admins = new Set(people.filter((p) => p.role === 'admin').map((p) => p.id))
+  if (profile.role === 'admin') return new Set(people.filter((p) => !admins.has(p.id)).map((p) => p.id))
   const led = groups.filter((g) => g.members.some((m) => m.user_id === profile.id && m.is_lead))
-  return new Set(led.flatMap((g) => g.members.map((m) => m.user_id)).filter((id) => id !== profile.id))
+  return new Set(led.flatMap((g) => g.members.map((m) => m.user_id)).filter((id) => id !== profile.id && !admins.has(id)))
 }
 export const isManager = (profile, data) => profile.role === 'admin' || data.groups.some((g) => g.members.some((m) => m.user_id === profile.id && m.is_lead))
 
 // People who share a group with me (what a trainer sees), including me
 export function teammateIds(profile, data) {
   const mine = data.groups.filter((g) => g.members.some((m) => m.user_id === profile.id))
-  return new Set([profile.id, ...mine.flatMap((g) => g.members.map((m) => m.user_id))])
+  const admins = new Set(data.people.filter((p) => p.role === 'admin').map((p) => p.id))
+  return new Set([profile.id, ...mine.flatMap((g) => g.members.map((m) => m.user_id))].filter((id) => !admins.has(id)))
 }
 
 export function groupsOf(userId, groups) {

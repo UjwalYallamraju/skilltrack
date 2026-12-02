@@ -9,15 +9,12 @@ import Auth, { NoAccess } from './pages/Auth'
 import Shell from './components/Shell'
 import { PageSkeleton } from './components/ui'
 
-const Today = lazy(() => import('./pages/Today'))
 const Team = lazy(() => import('./pages/Team'))
 const Person = lazy(() => import('./pages/Person'))
-const Approvals = lazy(() => import('./pages/Approvals'))
 const MyWork = lazy(() => import('./pages/MyWork'))
 const Reports = lazy(() => import('./pages/Reports'))
-const LeetCode = lazy(() => import('./pages/LeetCode'))
-const Settings = lazy(() => import('./pages/Settings'))
 const Profile = lazy(() => import('./pages/Profile'))
+const Settings = lazy(() => import('./pages/Settings'))
 
 export default function App() {
   const { isLoaded, isSignedIn, userId, getToken } = useAuth()
@@ -56,7 +53,8 @@ export default function App() {
     const realAdmin = profile.role === 'admin'
     const realLead = profile.leadGroupIds.length > 0
     const canManage = realAdmin || realLead
-    const trainerView = canManage && mode === 'trainer'
+    // Admins aren't tracked themselves, so only group leads can switch to the trainer view
+    const trainerView = realLead && !realAdmin && mode === 'trainer'
     return {
       profile,
       isAdmin: realAdmin && !trainerView,
@@ -73,22 +71,19 @@ export default function App() {
   if (denied) return <NoAccess message={denied} onSignOut={() => signOut()} />
   if (!me) return <div className="p-10"><PageSkeleton /></div>
 
-  const home = me.isManager ? '/today' : '/my'
+  const home = me.isManager ? '/team' : '/my'
   return (
     <MeContext.Provider value={me}>
       <Shell>
         <Suspense fallback={<PageSkeleton />}>
           <Routes>
             <Route path="/" element={<Navigate to={home} replace />} />
-            <Route path="/today" element={me.isManager ? <Today /> : <Navigate to="/my" replace />} />
             <Route path="/team" element={<Team />} />
             <Route path="/people/:id" element={<Person />} />
-            <Route path="/approvals" element={me.isManager ? <Approvals /> : <Navigate to="/my" replace />} />
-            <Route path="/my" element={<MyWork />} />
-            <Route path="/leetcode" element={<LeetCode />} />
+            {!me.realAdmin && <Route path="/my" element={<MyWork />} />}
             <Route path="/reports" element={<Reports />} />
-            <Route path="/settings/*" element={me.isManager ? <Settings /> : <Navigate to="/my" replace />} />
             <Route path="/profile" element={<Profile />} />
+            {me.isManager && <Route path="/settings/*" element={<Settings />} />}
             <Route path="*" element={<Navigate to={home} replace />} />
           </Routes>
         </Suspense>
