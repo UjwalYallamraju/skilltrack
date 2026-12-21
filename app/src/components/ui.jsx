@@ -1,7 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import {
-  ArrowDownRight, ArrowUpRight, CircleAlert, CircleCheck, CircleDashed, Clock, Ellipsis, Hourglass, Loader2, Minus,
-  TriangleAlert, X,
+  ArrowDownRight, ArrowUpRight, CircleAlert, CircleCheck, Loader2, Minus, X,
 } from 'lucide-react'
 
 const cx = (...c) => c.filter(Boolean).join(' ')
@@ -53,29 +52,6 @@ export function Badge({ tone = 'neutral', icon: Icon, children, className = '' }
   )
 }
 
-export const STATUS = {
-  completed: { label: 'Completed', tone: 'info', icon: CircleCheck, bar: 'bg-accent' },
-  in_review: { label: 'Awaiting approval', tone: 'info', icon: Hourglass, bar: 'bg-accent' },
-  overdue: { label: 'Overdue', tone: 'bad', icon: CircleAlert, bar: 'bg-bad' },
-  at_risk: { label: 'At risk', tone: 'warn', icon: TriangleAlert, bar: 'bg-warn' },
-  on_track: { label: 'On track', tone: 'neutral', icon: Clock, bar: 'bg-ok' },
-  not_started: { label: 'Not started', tone: 'neutral', icon: CircleDashed, bar: 'bg-faint' },
-}
-
-export function StatusBadge({ status, children }) {
-  const s = STATUS[status] || STATUS.not_started
-  return <Badge tone={s.tone} icon={s.icon}>{children || s.label}</Badge>
-}
-
-export function ProgressBar({ value, status, className = '' }) {
-  const s = STATUS[status] || STATUS.on_track
-  return (
-    <div className={cx('flex-1 h-2 bg-soft rounded-full overflow-hidden', className)} role="progressbar" aria-valuenow={value} aria-valuemin={0} aria-valuemax={100}>
-      <div className={cx('h-2 rounded-full transition-[width]', s.bar)} style={{ width: `${value}%` }} />
-    </div>
-  )
-}
-
 // ---------------------------------------------------------------- Avatar
 export function initials(name = '') {
   const parts = name.trim().split(/\s+/).filter(Boolean)
@@ -87,43 +63,6 @@ export function Avatar({ name, size = 32, className = '' }) {
       style={{ width: size, height: size, background: 'var(--color-soft)', color: 'var(--color-ink-2)', boxShadow: 'inset 0 0 0 1px var(--color-line)', fontSize: Math.round(size * 0.38) }}>
       {initials(name)}
     </span>
-  )
-}
-
-// ---------------------------------------------------------------- Overflow menu (⋯)
-// items: [{ label, icon, onClick, danger, hidden }]
-export function Menu({ items, label = 'More actions', align = 'right', trigger }) {
-  const [open, setOpen] = useState(false)
-  const ref = useRef(null)
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e) => { if (!ref.current?.contains(e.target)) setOpen(false) }
-    const onKey = (e) => e.key === 'Escape' && setOpen(false)
-    document.addEventListener('mousedown', onDown)
-    window.addEventListener('keydown', onKey)
-    return () => { document.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey) }
-  }, [open])
-  const shown = items.filter((i) => !i.hidden)
-  if (!shown.length && !trigger) return null
-  return (
-    <div ref={ref} className="relative inline-flex">
-      {trigger ? trigger({ open, toggle: () => setOpen((o) => !o) }) : (
-        <button type="button" aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}
-          className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-muted hover:text-ink hover:bg-soft cursor-pointer bg-transparent border-0">
-          <Ellipsis size={18} aria-hidden />
-        </button>
-      )}
-      {open && (
-        <div role="menu" className={cx('pop-in absolute z-40 top-full mt-1 min-w-[180px] bg-white border border-line rounded-xl shadow-[var(--shadow-pop)] p-1', align === 'right' ? 'right-0' : 'left-0', align === 'up' && 'top-auto bottom-full mb-1 mt-0 left-0 right-0')}>
-          {shown.map((it) => it.render ? <div key={it.label}>{it.render(() => setOpen(false))}</div> : (
-            <button key={it.label} role="menuitem" type="button" onClick={() => { setOpen(false); it.onClick() }}
-              className={cx('w-full flex items-center gap-2.5 h-9 px-2.5 rounded-lg text-sm text-left cursor-pointer bg-transparent border-0 hover:bg-soft', it.danger ? 'text-bad-fg' : 'text-ink')}>
-              {it.icon && <it.icon size={16} aria-hidden className={it.danger ? '' : 'text-muted'} />}{it.label}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
   )
 }
 
@@ -221,9 +160,6 @@ export function EmptyState({ icon: Icon, title, children, action }) {
       {action && <div className="mt-2">{action}</div>}
     </div>
   )
-}
-export function Empty({ children }) {
-  return <div className="card"><EmptyState title={children} /></div>
 }
 
 export function Skeleton({ className = 'h-4 w-full' }) {

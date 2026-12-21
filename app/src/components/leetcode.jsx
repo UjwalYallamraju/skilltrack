@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { Code, ExternalLink, Flame, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { CalendarOff, Code, ExternalLink, Flame, Plus, RefreshCw, Tags, Trash2 } from 'lucide-react'
 import * as api from '../lib/data'
 import { useRefresh } from '../lib/queries'
 import { addDays, fmtDate, fmtDateTime, isWeekend, todayIST, weekdayShort } from '../lib/dates'
-import { mondayOf } from '../lib/insights'
-import { Badge, Button, Card, ErrorNote, Modal, useFeedback } from './ui'
+import { mondayOf, topicStats } from '../lib/insights'
+import { useAction } from '../lib/useAction'
+import { Badge, Button, Card, ErrorNote, IconButton, Modal, useFeedback } from './ui'
 
 // Sequential single-hue ramp (light -> dark) for "problems solved that day"
 const HEAT = [0, 1, 2, 3, 4].map((i) => `var(--color-heat-${i})`)
@@ -23,7 +24,7 @@ export function DifficultyTag({ level }) {
 }
 
 // GitHub-style calendar: columns are weeks (Mon..Sun), most recent on the right
-export function Heatmap({ personId, solves, target = 1, weeks = 26, joined }) {
+export function Heatmap({ personId, solves, target = 1, weeks = 26, joined, offReason }) {
   const [tip, setTip] = useState(null)
   const today = todayIST()
   const start = addDays(mondayOf(today), -7 * (weeks - 1))
@@ -37,7 +38,10 @@ export function Heatmap({ personId, solves, target = 1, weeks = 26, joined }) {
     <div>
       <div className="flex flex-wrap justify-between gap-2 text-[13px] text-muted mb-2">
         <span><b className="text-ink">{total}</b> problems on <b className="text-ink">{activeDays}</b> days in the last {weeks} weeks</span>
-        <span className="flex items-center gap-1" aria-hidden>Less {HEAT.map((c) => <span key={c} className="inline-block w-3 h-3 rounded-[3px]" style={{ background: c }} />)} More</span>
+        <span className="flex items-center gap-1" aria-hidden>
+          {offReason && <><span className="inline-block w-3 h-3 rounded-[3px] border border-dashed border-faint" /><span className="mr-2">Leave / holiday</span></>}
+          Less {HEAT.map((c) => <span key={c} className="inline-block w-3 h-3 rounded-[3px]" style={{ background: c }} />)} More
+        </span>
       </div>
       <div className="relative overflow-x-auto">
         <svg width={weeks * (C + G) + 28} height={7 * (C + G) + 18} role="img" aria-label={`LeetCode activity: ${total} problems in ${weeks} weeks`}>
@@ -49,10 +53,12 @@ export function Heatmap({ personId, solves, target = 1, weeks = 26, joined }) {
                 if (day > today) return null
                 const n = counts.get(day) || 0
                 const before = joined && day < joined
+                const off = offReason ? offReason(day) : isWeekend(day) ? 'weekend' : null
+                const away = off && off !== 'weekend' && n === 0
                 return (
                   <rect key={day} x="0" y={d * (C + G)} width={C} height={C} rx="3"
-                    style={{ fill: before ? 'var(--color-heat-pre)' : heatColor(n, target), stroke: day === today ? 'var(--color-ink)' : 'none' }} strokeWidth="1.2"
-                    onMouseEnter={() => setTip({ x: 28 + w * (C + G), y: 16 + d * (C + G), text: `${weekdayShort(day)} ${fmtDate(day)}: ${n} problem${n === 1 ? '' : 's'}${isWeekend(day) ? ' (weekend)' : ''}` })}
+                    style={{ fill: before ? 'var(--color-heat-pre)' : away ? 'var(--color-surface)' : heatColor(n, target), stroke: day === today ? 'var(--color-ink)' : away ? 'var(--color-faint)' : 'none', strokeDasharray: away && day !== today ? '2 2' : undefined }} strokeWidth="1.2"
+                    onMouseEnter={() => setTip({ x: 28 + w * (C + G), y: 16 + d * (C + G), text: `${weekdayShort(day)} ${fmtDate(day)}: ${n} problem${n === 1 ? '' : 's'}${off ? ` (${off})` : ''}` })}
                     onMouseLeave={() => setTip(null)} />
                 )
               })}
@@ -87,7 +93,7 @@ export function StreakPill({ streak }) {
 }
 
 // The trainer's own LeetCode panel
-export function MyLeetCode({ profile, stats, lcRow, solves, reloadProfile }) {
+export function MyLeetCode({ profile, stats, lcRow, solves, reloadProfile, offReason }) {
   const [busy, setBusy] = useState(false)
   const [logging, setLogging] = useState(false)
   const [username, setUsername] = useState('')
@@ -108,7 +114,7 @@ export function MyLeetCode({ profile, stats, lcRow, solves, reloadProfile }) {
     try { await api.updateProfile(profile.id, { leetcode_username: u }); await reloadProfile(); await refresh('profiles'); sync() }
     catch (err) { toast(err.message, 'bad') }
   }
-  const hit = profile.daily_target > 0 && stats.today >= profile.daily_target
+  const hit = stats.todayMet
 
   return (
     <Card title="Daily LeetCode" subtitle={profile.leetcode_username
@@ -130,6 +136,8 @@ export function MyLeetCode({ profile, stats, lcRow, solves, reloadProfile }) {
         <div className={`rounded-xl px-4 py-3 ${hit ? 'bg-ok-bg' : 'bg-canvas'}`}>
           <div className={`text-xs font-semibold ${hit ? 'text-ok-fg' : 'text-muted'}`}>Today</div>
           <div className="text-[22px] font-semibold">{stats.today} <span className="text-sm text-muted font-normal">/ {profile.daily_target}</span></div>
+          {stats.todayOff && stats.todayOff !== 'weekend' ? <div className="text-[11px] text-muted">Day off ({stats.todayOff})</div>
+            : stats.minMedium > 0 && <div className={`text-[11px] ${stats.todayHarder >= stats.minMedium ? 'text-ok-fg' : 'text-muted'}`}>{stats.todayHarder}/{stats.minMedium} Medium or Hard</div>}
         </div>
         <div className="rounded-xl px-4 py-3 bg-canvas">
           <div className="text-xs font-semibold text-muted">Streak (weekdays)</div>
@@ -145,7 +153,7 @@ export function MyLeetCode({ profile, stats, lcRow, solves, reloadProfile }) {
           <div className="text-[11px] text-muted">{lcRow?.easy ?? 0} E · {lcRow?.medium ?? 0} M · {lcRow?.hard ?? 0} H</div>
         </div>
       </div>
-      <Heatmap personId={profile.id} solves={solves} target={profile.daily_target} weeks={20} joined={stats.joined} />
+      <Heatmap personId={profile.id} solves={solves} target={profile.daily_target} weeks={20} joined={stats.joined} offReason={offReason} />
       {todays.length > 0 && (
         <ul className="list-none p-0 m-0 mt-4 flex flex-col gap-1.5">
           {todays.map((s) => (
@@ -243,6 +251,99 @@ export function RecentProblems({ personId, solves, target }) {
         </>
       )}
     </Card>
+  )
+}
+
+// Topics practised, from LeetCode's own tags on each problem
+export function TopicsCard({ personId, solves }) {
+  const t = topicStats(personId, solves)
+  const max = t.top[0]?.[1] || 1
+  return (
+    <Card title="Topics" subtitle={t.tagged ? `From ${t.tagged} different problem${t.tagged === 1 ? '' : 's'} in the last 6 months` : 'Topics appear as problems sync'}>
+      {t.tagged === 0 ? (
+        <p className="m-0 text-sm text-muted">{t.untagged ? 'Topics for older problems are being filled in by the sync. Check back in an hour.' : 'No problems recorded yet.'}</p>
+      ) : (
+        <div className="grid md:grid-cols-[1fr_260px] gap-6">
+          <ul className="list-none p-0 m-0 flex flex-col gap-1.5" aria-label="Topics practised">
+            {t.top.slice(0, 12).map(([name, n]) => (
+              <li key={name} className="grid grid-cols-[140px_1fr_32px] items-center gap-3 text-sm">
+                <span className="truncate" title={name}>{name}</span>
+                <span className="h-2 rounded-full bg-soft overflow-hidden"><span className="block h-2 rounded-full" style={{ width: `${Math.max(4, (100 * n) / max)}%`, background: 'var(--color-bar-hit)' }} /></span>
+                <span className="text-xs text-muted tabular-nums text-right">{n}</span>
+              </li>
+            ))}
+          </ul>
+          <div>
+            <div className="text-xs font-semibold text-muted mb-2 flex items-center gap-1.5"><Tags size={13} aria-hidden />Not practised yet</div>
+            {t.gaps.length ? <div className="flex flex-wrap gap-1.5">{t.gaps.map((g) => <Badge key={g}>{g}</Badge>)}</div>
+              : <p className="m-0 text-sm text-ok-fg">Every core topic has been practised.</p>}
+            {t.untagged > 0 && <p className="m-0 mt-3 text-[11px] text-muted">{t.untagged} older problem{t.untagged === 1 ? ' is' : 's are'} still waiting for topics from the sync.</p>}
+          </div>
+        </div>
+      )}
+    </Card>
+  )
+}
+
+// Leave days: they don't break the streak or count against "days on target"
+export function LeavePanel({ person, leave, holidays, canEdit, self }) {
+  const [adding, setAdding] = useState(false)
+  const run = useAction()
+  const today = todayIST()
+  const mine = leave.filter((l) => l.user_id === person.id)
+  const upcoming = mine.filter((l) => l.day >= today)
+  const past = mine.filter((l) => l.day < today && l.day >= addDays(today, -60)).reverse()
+  const nextHolidays = holidays.filter((h) => h.day >= today).slice(0, 3)
+  const row = (l) => (
+    <li key={l.day} className="flex items-center gap-2 py-1.5 border-t border-line first:border-t-0 text-sm">
+      <span className="w-[120px] flex-none">{fmtDate(l.day, { weekday: 'short', day: 'numeric', month: 'short' })}</span>
+      <span className="flex-1 text-muted truncate">{l.note || ''}</span>
+      {canEdit && <IconButton icon={Trash2} label={`Remove leave on ${fmtDate(l.day)}`} onClick={() => run(() => api.removeLeave(person.id, l.day), 'Leave removed', ['leave', 'lcSummary'])} />}
+    </li>
+  )
+  return (
+    <Card title="Leave" subtitle="Leave days and holidays don't break the streak or count against days on target"
+      actions={canEdit && <Button size="sm" variant="secondary" icon={CalendarOff} onClick={() => setAdding(true)}>Add leave</Button>}>
+      {upcoming.length === 0 && past.length === 0 ? <p className="m-0 text-sm text-muted">{self ? 'No leave recorded.' : 'No leave recorded for the last 60 days.'}</p> : (
+        <div className="grid sm:grid-cols-2 gap-5">
+          <div><div className="text-xs font-semibold text-muted mb-1">Upcoming</div>{upcoming.length ? <ul className="list-none p-0 m-0">{upcoming.map(row)}</ul> : <p className="m-0 text-sm text-faint">None</p>}</div>
+          <div><div className="text-xs font-semibold text-muted mb-1">Last 60 days</div>{past.length ? <ul className="list-none p-0 m-0">{past.map(row)}</ul> : <p className="m-0 text-sm text-faint">None</p>}</div>
+        </div>
+      )}
+      {nextHolidays.length > 0 && <p className="m-0 mt-4 text-xs text-muted">Next holiday{nextHolidays.length > 1 ? 's' : ''} for everyone: {nextHolidays.map((h) => `${h.name} (${fmtDate(h.day, { day: 'numeric', month: 'short' })})`).join(', ')}</p>}
+      {adding && <LeaveDialog person={person} onClose={() => setAdding(false)} />}
+    </Card>
+  )
+}
+
+function LeaveDialog({ person, onClose }) {
+  const today = todayIST()
+  const [from, setFrom] = useState(today)
+  const [to, setTo] = useState(today)
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const run = useAction()
+  const days = []
+  for (let d = from; d && to && d <= to && days.length < 60; d = addDays(d, 1)) if (!isWeekend(d)) days.push(d)
+  async function submit(e) {
+    e.preventDefault()
+    if (!days.length) return
+    setBusy(true)
+    if (await run(() => api.addLeave(person.id, days, note.trim()), `Leave added (${days.length} day${days.length === 1 ? '' : 's'})`, ['leave', 'lcSummary'])) onClose()
+    setBusy(false)
+  }
+  return (
+    <Modal title={`Add leave for ${person.full_name || person.email}`} onClose={onClose}>
+      <form onSubmit={submit} className="flex flex-col gap-4">
+        <div className="grid grid-cols-2 gap-3">
+          <label className="label">From<input type="date" className="input" value={from} min={addDays(today, -60)} onChange={(e) => { setFrom(e.target.value); if (e.target.value > to) setTo(e.target.value) }} required /></label>
+          <label className="label">To<input type="date" className="input" value={to} min={from} onChange={(e) => setTo(e.target.value)} required /></label>
+        </div>
+        <label className="label">Note <span className="text-faint font-normal">(optional)</span><input className="input" value={note} maxLength={120} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Sick leave, family function" /></label>
+        <p className="m-0 text-xs text-muted">{days.length ? `${days.length} weekday${days.length === 1 ? '' : 's'} will be marked as leave. Weekends are skipped.` : 'Pick at least one weekday.'}</p>
+        <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Cancel</Button><Button type="submit" loading={busy} disabled={!days.length}>Add leave</Button></div>
+      </form>
+    </Modal>
   )
 }
 

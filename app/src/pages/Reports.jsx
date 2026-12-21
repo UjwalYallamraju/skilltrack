@@ -2,8 +2,8 @@ import { useMemo, useState } from 'react'
 import { download, toCsv } from '../lib/data'
 import { useMe } from '../lib/me'
 import { useTeamData } from '../lib/queries'
-import { trackingStart } from '../lib/insights'
-import { addDays, fmtDate, istDay, isWeekend, todayIST } from '../lib/dates'
+import { buildIndex, consistency as consistencyOf, targetLabel } from '../lib/insights'
+import { addDays, fmtDate, todayIST } from '../lib/dates'
 import { Button, ErrorNote, Kpi, PageHeader, Segmented, Spinner, Tabs } from '../components/ui'
 import { CalendarRange, TrendingUp } from 'lucide-react'
 import { BarChart, LineChart, Legend, NEUTRAL, ORDINAL_BLUE, SERIES } from '../components/Charts'
@@ -30,7 +30,7 @@ export default function Reports() {
   const { profile } = useMe()
   const team = useTeamData()
   const error = team.error
-  const data = useMemo(() => team.data && { ...team.data, updates: team.data.updates.map((u) => ({ ...u, day: istDay(u.created_at) })) }, [team.data])
+  const data = team.data
   const [group, setGroup] = useState('all')
   const [weeks, setWeeks] = useState(12)
   const [tab, setTab] = useState('month')
@@ -46,35 +46,15 @@ export default function Reports() {
     const people = data.people.filter((p) =>
       p.role !== 'admin' &&
       (!inGroup || inGroup.has(p.id)))
-    const solvesBy = {}
-    const firstSolve = {}
-    for (const s of data.solves) {
-      (solvesBy[`${s.user_id}|${s.solved_on}`] ||= []).push(s)
-      if (!firstSolve[s.user_id] || s.solved_on < firstSolve[s.user_id]) firstSolve[s.user_id] = s.solved_on
-    }
-    const joined = Object.fromEntries(people.map((p) => [p.id, trackingStart(p, firstSolve[p.id])]))
-    const solvedOn = (uid, d) => (solvesBy[`${uid}|${d}`] || []).length
-
-    // Share of (trainer × weekday) slots where the trainer hit their daily target
-    function consistency(list, from, to) {
-      let slots = 0, met = 0
-      for (let d = from; d <= to; d = addDays(d, 1)) {
-        if (isWeekend(d)) continue
-        for (const p of list) {
-          if (p.daily_target <= 0 || d < joined[p.id]) continue
-          slots++
-          if (solvedOn(p.id, d) >= p.daily_target) met++
-        }
-      }
-      return { slots, met, pct: slots ? (100 * met) / slots : null }
-    }
-    return { people, membersOf, solvedOn, consistency }
+    const idx = buildIndex(data)
+    const consistency = (list, from, to) => consistencyOf(list, from, to, idx)
+    return { people, membersOf, consistency, idx }
   }, [data, group])
 
   if (error) return <ErrorNote error={error} />
   if (!ctx) return <Spinner />
 
-  const { people, membersOf, consistency } = ctx
+  const { people, membersOf, consistency, idx } = ctx
   const ids = new Set(people.map((p) => p.id))
   const groupName = group === 'all' ? (isAdmin ? 'All groups' : 'My groups') : data.groups.find((g) => g.id === group)?.name
 
@@ -114,12 +94,14 @@ export default function Reports() {
     const solved = data.solves.filter((s) => s.user_id === p.id && inMonth(s.solved_on))
     const c = consistency([p], mFrom, mTo)
     const activeDays = new Set(solved.map((x) => x.solved_on)).size
+    let leaveDays = 0
+    for (let d = mFrom; d <= mTo; d = addDays(d, 1)) if (idx.leave(p.id, d)) leaveDays++
     const reasons = []
     if (!p.leetcode_username) reasons.push('LeetCode not linked')
     if (!solved.length) reasons.push('no problems solved this month')
-    else if (c.pct != null && c.pct < 50) reasons.push(`on target only ${pct(c.pct)} of weekdays`)
+    else if (c.pct != null && c.pct < 50) reasons.push(`on target only ${pct(c.pct)} of working days`)
     return {
-      p, solved: solved.length, consistency: c, activeDays, reasons,
+      p, solved: solved.length, consistency: c, activeDays, leaveDays, reasons,
       e: solved.filter((s) => s.difficulty === 'Easy').length,
       m: solved.filter((s) => s.difficulty === 'Medium').length,
       h: solved.filter((s) => s.difficulty === 'Hard').length,
@@ -140,9 +122,11 @@ export default function Reports() {
       { label: 'Medium', get: (r) => r.m },
       { label: 'Hard', get: (r) => r.h },
       { label: 'Daily target', get: (r) => r.p.daily_target },
-      { label: 'Weekdays on target', get: (r) => (r.consistency.slots ? `${r.consistency.met}/${r.consistency.slots}` : '') },
+      { label: 'Medium+ per day', get: (r) => Math.min(r.p.min_medium || 0, r.p.daily_target) },
+      { label: 'Working days on target', get: (r) => (r.consistency.slots ? `${r.consistency.met}/${r.consistency.slots}` : '') },
       { label: 'On-target %', get: (r) => (r.consistency.pct == null ? '' : Math.round(r.consistency.pct)) },
       { label: 'Days with a solve', get: (r) => r.activeDays },
+      { label: 'Leave days', get: (r) => r.leaveDays },
       { label: 'Needs attention', get: (r) => r.reasons.join('; ') },
     ])
     download(`skilltrack-report-${month}-${String(groupName).toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`, csv)
@@ -183,7 +167,7 @@ export default function Reports() {
           <article className="card p-5 flex flex-col gap-3">
             <div>
               <h3 className="m-0 text-[15px] font-semibold">Days on target</h3>
-              <p className="m-0 mt-0.5 text-[13px] text-muted">Share of weekdays where trainers hit their own daily LeetCode target{comparing ? ', by group' : ''}</p>
+              <p className="m-0 mt-0.5 text-[13px] text-muted">Share of working days where trainers hit their own daily LeetCode target{comparing ? ', by group' : ''}</p>
             </div>
             <Legend items={consistencySeries.map((s) => ({ label: s.label, color: s.color, line: true }))} />
             <LineChart labels={weekLabels} series={consistencySeries} max={100} fmt={pct} ariaLabel="Weekly share of weekdays on LeetCode target" />
@@ -212,7 +196,7 @@ export default function Reports() {
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <Kpi label="LeetCode problems" value={total('solved')} />
-          <Kpi label="Weekdays on target" value={pct(teamC.pct)} />
+          <Kpi label="Working days on target" value={pct(teamC.pct)} />
           <Kpi label="Trainers who solved" value={`${rows.filter((r) => r.solved).length}/${rows.length}`} />
           <Kpi label="Avg. per trainer" value={rows.length ? (total('solved') / rows.length).toFixed(1) : '—'} />
         </div>
@@ -236,7 +220,7 @@ export default function Reports() {
           <table className="w-full border-collapse text-sm min-w-[640px]">
             <thead>
               <tr className="text-left text-muted text-xs">
-                {['Trainer', 'Problems (E / M / H)', 'Weekdays on target', 'Days with a solve', 'Daily target'].map((h) => (
+                {['Trainer', 'Problems (E / M / H)', 'Working days on target', 'Days with a solve', 'Leave', 'Daily target'].map((h) => (
                   <th key={h} className="py-2.5 px-2 border-b border-line font-semibold">{h}</th>
                 ))}
               </tr>
@@ -253,14 +237,15 @@ export default function Reports() {
                     {r.consistency.slots ? <><b>{pct(r.consistency.pct)}</b> <span className="text-muted">({r.consistency.met}/{r.consistency.slots} days)</span></> : <span className="text-muted">No target</span>}
                   </td>
                   <td className="py-2 px-2 border-b border-soft">{r.activeDays}</td>
-                  <td className="py-2 px-2 border-b border-soft text-muted">{r.p.daily_target || '—'}</td>
+                  <td className="py-2 px-2 border-b border-soft text-muted">{r.leaveDays || '—'}</td>
+                  <td className="py-2 px-2 border-b border-soft text-muted">{r.p.daily_target ? targetLabel(r.p) : '—'}</td>
                 </tr>
               ))}
-              {rows.length === 0 && <tr><td colSpan={5} className="py-4 px-2 text-muted">No trainers in this view.</td></tr>}
+              {rows.length === 0 && <tr><td colSpan={6} className="py-4 px-2 text-muted">No trainers in this view.</td></tr>}
             </tbody>
           </table>
         </article>
-        <p className="m-0 text-xs text-muted">“Weekdays on target” counts Monday–Friday from each trainer’s first tracked day: when they joined or their first synced problem, whichever is earlier. LeetCode history covers the last ~6 months.</p>
+        <p className="m-0 text-xs text-muted">“Working days on target” counts Monday–Friday from each trainer’s first tracked day, leaving out holidays and their leave. A day counts when they solved their target, including the Medium-or-Hard part if they have one. LeetCode history covers the last ~6 months.</p>
       </section>}
     </div>
   )

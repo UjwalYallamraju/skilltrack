@@ -9,19 +9,29 @@ Live site: https://skilltrack-ruby.vercel.app
 | `app/src/lib/supabase.js` | Supabase URL + publishable key, Clerk publishable key, allowed email domain |
 | `supabase/schema.sql` | Database tables, security rules, sign-up domain check, views. Safe to re-run. |
 | `supabase/functions/leetcode-sync/index.ts` | Edge Function that pulls public LeetCode stats + recent solved problems |
-| `supabase/schedule.sql` | Runs the sync every 2 hours (pg_cron) |
+| `supabase/schedule.sql` | Runs the sync every 30 minutes (pg_cron) |
 | `supabase/make-admin.sql` | Promote a user to admin |
 | `supabase/migrations/002_groups.sql` | Groups: tables, group leads, and "see only your groups" rules |
 | `supabase/migrations/003_clerk.sql` | Switch sign-in to Clerk: text user ids, `ensure_profile()`, rules on Clerk tokens |
 
-## Groups
-- The admin creates groups on the **Groups** page and adds trainers (a trainer can be in several groups).
-- Trainers see only the people who share a group with them. The admin sees everyone.
-- Group leads see their groups and can set daily LeetCode targets for their members on **Team Members**.
+## What the site does (LeetCode only)
+- **Trainers** (leads and admins): everyone's count today, streak, last 7 days, total solved, last solved and sync problems.
+  On top: a **Last week** summary (who hit every day, who missed days, who solved nothing, leave, not linked) and the **This week** leaderboard with milestones.
+  **Sync everyone** pulls fresh numbers from LeetCode for the people on the page.
+- **My LeetCode** (trainers and group leads): sync, log a problem, calendar, topics, leave and recent problems.
+- **Trainer page**: numbers, calendar (leave and holidays shown dashed), daily target with a Medium+ part, topics practised and gaps, leave, recent problems.
+- **Reports**: monthly report (CSV / PDF) and trends.
+- **Settings**: members (daily target, Medium+, role), groups and group leads, holidays and the leaderboard switch (admins).
 
-## Reports
-- **Reports** page: weekly LeetCode problems (by difficulty), weekly "days on target", goals completed per month.
-- Monthly report per group: totals, a "needs attention" list, per-trainer table; download as CSV or print / save as PDF.
+## Rules
+- Daily targets count on **working days**: Monday–Friday, not holidays, not the trainer's leave days. Streaks skip those days too.
+- A day is "on target" when the trainer solved their daily target and, if set, at least that many Medium or Hard problems.
+- Admins are not tracked. Trainers and leads can add their own leave; leads can add leave for people in their groups.
+- The LeetCode sync runs every 30 minutes (`supabase/schedule.sql`). LeetCode's public API only returns each person's last 20 accepted solutions, so a person who solves more than 20 between syncs can have some missed; **Sync** / **Sync everyone** or **Log problem** fill gaps.
+- Topics come from LeetCode's tags on each problem; older problems get topics filled in a few at a time by the sync.
+
+## Database changes
+Run the files in `supabase/migrations/` in order in the Supabase SQL Editor. `006_leetcode_plus.sql` adds leave, holidays, Medium+ targets, topics and sync status. Nothing is deleted: the old goals, notes and follow-ups tables are still there, just unused by the site.
 
 ## Change the website
 ```bash
@@ -36,7 +46,7 @@ Vercel builds this repo automatically on every push to `main`
 (Root Directory `app`, Framework Vite, build `npm run build`, output `dist`).
 
 ## Sign-in (Clerk)
-- Clerk app **SkillTrack** (development instance: up to 100 users, 100 emails/month).
+- Clerk app **SkillTrack** (development instance: up to 100 users, 100 emails/month). A production instance needs a custom domain; move to it if you get one.
 - Sign-up: email + password, email verified by code, first and last name required.
 - Access mode → Allowlist: `*@codetantra.in` (the database also refuses other domains).
 - Sessions → Customize session token: `{"role": "authenticated", "email": "{{user.primary_email_address}}", "name": "{{user.full_name}}"}`

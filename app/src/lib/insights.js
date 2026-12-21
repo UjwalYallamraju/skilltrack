@@ -1,21 +1,9 @@
-// Pure functions that turn raw rows into what a lead needs to act on.
-// No React, no network: easy to test.
-import { addDays, daysBetween, fmtDate, istDay, isWeekend, todayIST, weekdayShort } from './dates'
-const short = (d) => fmtDate(d, { day: 'numeric', month: 'short' })
+// Pure functions that turn raw rows into LeetCode numbers. No React, no network.
+import { addDays, daysBetween, istDay, isWeekend, todayIST } from './dates'
 
-export const QUIET_WEEKDAYS = 3 // flag someone after this many weekdays with no activity
+export const QUIET_WEEKDAYS = 3 // flag someone after this many working days with no problems
+export const STALE_SYNC_HOURS = 6
 
-export function lastWeekday(day) {
-  let d = addDays(day, -1)
-  while (isWeekend(d)) d = addDays(d, -1)
-  return d
-}
-export function weekdaysBetween(from, to) {
-  // weekdays strictly after `from` and strictly before `to`
-  let n = 0
-  for (let d = addDays(from, 1); d < to; d = addDays(d, 1)) if (!isWeekend(d)) n++
-  return n
-}
 export function mondayOf(iso) {
   const dow = (new Date(iso + 'T00:00:00Z').getUTCDay() + 6) % 7
   return addDays(iso, -dow)
@@ -30,60 +18,25 @@ export function relDay(iso, today = todayIST()) {
   if (n < 60) return `${Math.floor(n / 7)} weeks ago`
   return `${Math.floor(n / 30)} months ago`
 }
+export const isHard = (difficulty) => difficulty === 'Medium' || difficulty === 'Hard'
+export const targetLabel = (p) => (p.daily_target > 0 ? `${p.daily_target}/day${p.min_medium > 0 ? ` · ${Math.min(p.min_medium, p.daily_target)} Medium+` : ''}` : 'No target')
 
-// Which people does this user look after?
+// Which people does this user look after? Admins are never tracked.
 export function scopeIds(profile, data) {
   const { people, groups } = data
-  // Admins aren't tracked, so they never appear in anyone's list
   const admins = new Set(people.filter((p) => p.role === 'admin').map((p) => p.id))
   if (profile.role === 'admin') return new Set(people.filter((p) => !admins.has(p.id)).map((p) => p.id))
   const led = groups.filter((g) => g.members.some((m) => m.user_id === profile.id && m.is_lead))
   return new Set(led.flatMap((g) => g.members.map((m) => m.user_id)).filter((id) => id !== profile.id && !admins.has(id)))
 }
-export const isManager = (profile, data) => profile.role === 'admin' || data.groups.some((g) => g.members.some((m) => m.user_id === profile.id && m.is_lead))
-
 // People who share a group with me (what a trainer sees), including me
 export function teammateIds(profile, data) {
   const mine = data.groups.filter((g) => g.members.some((m) => m.user_id === profile.id))
   const admins = new Set(data.people.filter((p) => p.role === 'admin').map((p) => p.id))
   return new Set([profile.id, ...mine.flatMap((g) => g.members.map((m) => m.user_id))].filter((id) => !admins.has(id)))
 }
-
 export function groupsOf(userId, groups) {
   return groups.filter((g) => g.members.some((m) => m.user_id === userId))
-}
-
-// Index raw rows once per render
-export function buildIndex(data, today = todayIST()) {
-  const solvesByDay = new Map() // `${user}|${day}` -> count
-  const lastSolve = new Map()
-  const firstSolve = new Map()
-  for (const s of data.solves) {
-    const k = `${s.user_id}|${s.solved_on}`
-    solvesByDay.set(k, (solvesByDay.get(k) || 0) + 1)
-    if (!lastSolve.has(s.user_id) || s.solved_on > lastSolve.get(s.user_id)) lastSolve.set(s.user_id, s.solved_on)
-    if (!firstSolve.has(s.user_id) || s.solved_on < firstSolve.get(s.user_id)) firstSolve.set(s.user_id, s.solved_on)
-  }
-  const lastUpdate = new Map()
-  for (const u of data.updates) {
-    const d = istDay(u.created_at)
-    if (!lastUpdate.has(u.user_id) || d > lastUpdate.get(u.user_id)) lastUpdate.set(u.user_id, d)
-  }
-  const goalsBy = new Map()
-  for (const g of data.goals) (goalsBy.get(g.user_id) || goalsBy.set(g.user_id, []).get(g.user_id)).push(g)
-  const actionsBy = new Map()
-  for (const a of data.actions) (actionsBy.get(a.trainer_id) || actionsBy.set(a.trainer_id, []).get(a.trainer_id)).push(a)
-  const lcBy = new Map(data.lc.map((r) => [r.user_id, r]))
-  const personBy = new Map(data.people.map((p) => [p.id, p]))
-  return {
-    today, personBy, lcBy,
-    solved: (u, d) => solvesByDay.get(`${u}|${d}`) || 0,
-    lastSolve: (u) => lastSolve.get(u) || null,
-    lastUpdate: (u) => lastUpdate.get(u) || null,
-    goalsOf: (u) => goalsBy.get(u) || [],
-    actionsOf: (u) => actionsBy.get(u) || [],
-    startOf: (p) => trackingStart(p, firstSolve.get(p.id)),
-  }
 }
 
 // Tracking starts on the day someone joined SkillTrack or their first synced problem,
@@ -93,154 +46,146 @@ export function trackingStart(p, firstSolve) {
   return firstSolve && firstSolve < joined ? firstSolve : joined
 }
 
+// Index raw rows once per render
+export function buildIndex(data, today = todayIST()) {
+  const byDay = new Map() // `${user}|${day}` -> { n, harder }
+  const lastSolve = new Map()
+  const firstSolve = new Map()
+  for (const s of data.solves) {
+    const k = `${s.user_id}|${s.solved_on}`
+    const v = byDay.get(k) || byDay.set(k, { n: 0, harder: 0 }).get(k)
+    v.n++
+    if (isHard(s.difficulty)) v.harder++
+    if (!lastSolve.has(s.user_id) || s.solved_on > lastSolve.get(s.user_id)) lastSolve.set(s.user_id, s.solved_on)
+    if (!firstSolve.has(s.user_id) || s.solved_on < firstSolve.get(s.user_id)) firstSolve.set(s.user_id, s.solved_on)
+  }
+  const leave = new Map((data.leave || []).map((l) => [`${l.user_id}|${l.day}`, l]))
+  const holidays = new Map((data.holidays || []).map((h) => [h.day, h]))
+  const lcBy = new Map(data.lc.map((r) => [r.user_id, r]))
+  const personBy = new Map(data.people.map((p) => [p.id, p]))
+  const idx = {
+    today, personBy, lcBy,
+    solved: (u, d) => byDay.get(`${u}|${d}`)?.n || 0,
+    harder: (u, d) => byDay.get(`${u}|${d}`)?.harder || 0,
+    lastSolve: (u) => lastSolve.get(u) || null,
+    startOf: (p) => trackingStart(p, firstSolve.get(p.id)),
+    holiday: (d) => holidays.get(d) || null,
+    leave: (u, d) => leave.get(`${u}|${d}`) || null,
+  }
+  // A working day for this person: a weekday that's not a holiday or their leave
+  idx.workday = (u, d) => !isWeekend(d) && !idx.holiday(d) && !idx.leave(u, d)
+  idx.offReason = (u, d) => (isWeekend(d) ? 'weekend' : idx.holiday(d) ? `holiday: ${idx.holiday(d).name}` : idx.leave(u, d) ? 'on leave' : null)
+  // Target met: enough problems, and enough of them Medium or Hard
+  idx.met = (p, d) => p.daily_target > 0 && idx.solved(p.id, d) >= p.daily_target && idx.harder(p.id, d) >= Math.min(p.min_medium || 0, p.daily_target)
+  idx.prevWorkday = (u, d) => { let x = addDays(d, -1); for (let i = 0; i < 60 && !idx.workday(u, x); i++) x = addDays(x, -1); return x }
+  return idx
+}
+
 export function personStats(p, idx) {
   const { today } = idx
   const joined = idx.startOf(p)
-  const goals = idx.goalsOf(p.id)
-  const actions = idx.actionsOf(p.id)
   const lc = idx.lcBy.get(p.id)
-  // only the trainer's own actions count (a lead reviewing a goal shouldn't make them look active)
-  const goalActivity = goals.flatMap((g) => [g.created_at, g.submitted_at].filter(Boolean).map(istDay)).sort().pop() || null
-  const lastActive = [idx.lastSolve(p.id), idx.lastUpdate(p.id), goalActivity].filter(Boolean).sort().pop() || null
-  const since = lastActive || joined
-  const quiet = since < today ? weekdaysBetween(since, today) : 0
-  const prevDay = lastWeekday(today)
-  const last7 = Array.from({ length: 7 }, (_, i) => { const day = addDays(today, i - 6); return { day, n: idx.solved(p.id, day) } })
-  const active = goals.filter((g) => g.status !== 'completed')
+  const lastActive = idx.lastSolve(p.id)
+  let quiet = 0
+  for (let d = addDays(lastActive || joined, 1); d < today; d = addDays(d, 1)) if (idx.workday(p.id, d)) quiet++
+  const prevDay = idx.prevWorkday(p.id, today)
+  const last7 = Array.from({ length: 7 }, (_, i) => { const day = addDays(today, i - 6); return { day, n: idx.solved(p.id, day), off: idx.offReason(p.id, day) } })
+  const syncedAt = lc?.synced_at || null
+  const syncStale = !!p.leetcode_username && (!!lc?.sync_error || !syncedAt || (Date.now() - new Date(syncedAt).getTime()) / 3.6e6 > STALE_SYNC_HOURS)
   return {
     joined, lastActive, quiet,
     target: p.daily_target,
+    minMedium: Math.min(p.min_medium || 0, p.daily_target || 0),
     today: idx.solved(p.id, today),
+    todayHarder: idx.harder(p.id, today),
+    todayMet: idx.met(p, today),
+    todayOff: idx.offReason(p.id, today),
     yesterdayDay: prevDay,
     yesterday: idx.solved(p.id, prevDay),
-    missedYesterday: p.daily_target > 0 && joined <= prevDay && idx.solved(p.id, prevDay) < p.daily_target,
+    missedYesterday: p.daily_target > 0 && joined <= prevDay && !idx.met(p, prevDay),
     streak: lc?.streak ?? 0,
     totalSolved: lc?.total ?? 0,
     last7,
     week: last7.reduce((s, x) => s + x.n, 0),
-    goals: {
-      all: goals,
-      active,
-      overdue: goals.filter((g) => g.status === 'overdue'),
-      atRisk: goals.filter((g) => g.status === 'at_risk'),
-      inReview: goals.filter((g) => g.status === 'in_review'),
-      completed: goals.filter((g) => g.status === 'completed'),
-      avgProgress: active.length ? Math.round(active.reduce((s, g) => s + g.progress, 0) / active.length) : null,
-    },
-    actions: {
-      open: actions.filter((a) => !a.done),
-      overdue: actions.filter((a) => !a.done && a.due_date && a.due_date < today),
-    },
+    syncedAt, syncError: lc?.sync_error || null, syncStale,
   }
 }
 
-// Health score used to sort "needs attention first"
-export function attentionScore(s) {
-  return s.goals.inReview.length * 5 + s.goals.overdue.length * 4 + s.actions.overdue.length * 3 +
-    (s.quiet >= QUIET_WEEKDAYS ? 3 : 0) + (s.missedYesterday ? 1 : 0) + s.goals.atRisk.length
-}
-
-// The lead's inbox: what needs action, most important first
-export function attentionItems(ids, idx) {
-  const items = []
-  for (const id of ids) {
-    const p = idx.personBy.get(id)
-    if (!p) continue
-    const s = personStats(p, idx)
-    for (const g of s.goals.inReview)
-      items.push({ key: `rev-${g.id}`, kind: 'review', priority: 0, person: p, goal: g, title: g.title, detail: `Submitted for approval ${relDay(g.submitted_at ? istDay(g.submitted_at) : idx.today)}` })
-    for (const g of s.goals.overdue)
-      items.push({ key: `od-${g.id}`, kind: 'overdue', priority: 1, person: p, goal: g, title: g.title, detail: g.goal_type === 'leetcode' ? `LeetCode target ended ${relDay(g.target_date)} at ${g.lc_solved}/${g.lc_target}` : `Was due ${short(g.target_date)} (${relDay(g.target_date)}) · ${g.progress}% done` })
-    for (const a of s.actions.overdue)
-      items.push({ key: `ai-${a.id}`, kind: 'action', priority: 1, person: p, action: a, title: a.title, detail: `Follow-up was due ${relDay(a.due_date)}` })
-    if (s.quiet >= QUIET_WEEKDAYS)
-      items.push({ key: `q-${p.id}`, kind: 'quiet', priority: 2, person: p, title: 'Gone quiet', detail: s.lastActive ? `No activity for ${s.quiet} weekdays (last active ${relDay(s.lastActive)})` : `No activity since joining ${relDay(s.joined)}` })
-    else if (s.missedYesterday)
-      items.push({ key: `m-${p.id}`, kind: 'missed', priority: 3, person: p, title: 'Missed LeetCode target', detail: `Solved ${s.yesterday} of ${s.target} on ${weekdayShort(s.yesterdayDay)}${s.streak === 0 ? ' · streak reset' : ''}` })
-    for (const g of s.goals.atRisk)
-      items.push({ key: `ar-${g.id}`, kind: 'at_risk', priority: 3, person: p, goal: g, title: g.title, detail: g.review_status === 'changes_requested' ? 'Changes requested, waiting on the trainer' : g.flagged_by_trainer ? 'Flagged at risk by the trainer' : g.goal_type === 'leetcode' ? `${g.lc_solved}/${g.lc_target} solved, ${g.lc_expected - g.lc_solved} behind pace · ends ${short(g.target_date)}` : `Due ${short(g.target_date)} with only ${g.progress}% done` })
-  }
-  return items.sort((a, b) => a.priority - b.priority || (a.person.full_name || '').localeCompare(b.person.full_name || ''))
-}
-
-// Share of (person × weekday) slots on target between from..to (inclusive)
+// Share of (person × working day) slots on target between from..to (inclusive)
 export function consistency(list, from, to, idx) {
   let slots = 0, met = 0
   for (let d = from; d <= to; d = addDays(d, 1)) {
-    if (isWeekend(d)) continue
     for (const p of list) {
-      if (p.daily_target <= 0 || d < idx.startOf(p)) continue
+      if (p.daily_target <= 0 || d < idx.startOf(p) || !idx.workday(p.id, d)) continue
       slots++
-      if (idx.solved(p.id, d) >= p.daily_target) met++
+      if (idx.met(p, d)) met++
     }
   }
-  return slots ? Math.round((100 * met) / slots) : null
+  return { slots, met, pct: slots ? (100 * met) / slots : null }
 }
 
-export function teamPulse(ids, idx, data) {
-  const { today } = idx
+// Last Monday–Friday at a glance, for leads
+export function lastWeekSummary(ids, idx, data) {
+  const from = addDays(mondayOf(idx.today), -7)
+  const to = addDays(from, 4)
   const list = [...ids].map((id) => idx.personBy.get(id)).filter(Boolean)
-  const withTarget = list.filter((p) => p.daily_target > 0)
-  const mon = mondayOf(today)
-  const span = daysBetween(mon, today)
-  const prevMon = addDays(mon, -7), prevEnd = addDays(prevMon, span)
-  const count = (from, to) => data.solves.filter((s) => ids.has(s.user_id) && s.solved_on >= from && s.solved_on <= to).length
-  const goals = data.goals.filter((g) => ids.has(g.user_id))
-  const doneIn = (from, to) => goals.filter((g) => g.completed_at && istDay(g.completed_at) >= from && istDay(g.completed_at) <= to).length
+  const rows = list.map((p) => {
+    const c = consistency([p], from, to, idx)
+    const solved = data.solves.filter((s) => s.user_id === p.id && s.solved_on >= from && s.solved_on <= addDays(to, 2)).length
+    let leaveDays = 0
+    for (let d = from; d <= to; d = addDays(d, 1)) if (idx.leave(p.id, d)) leaveDays++
+    return { p, c, solved, leaveDays }
+  })
+  const team = consistency(list, from, to, idx)
   return {
-    people: list.length,
-    hitToday: withTarget.filter((p) => idx.solved(p.id, today) >= p.daily_target).length,
-    withTarget: withTarget.length,
-    problemsWeek: count(mon, today),
-    problemsPrevWeek: count(prevMon, prevEnd),
-    consistencyWeek: consistency(list, mon, today, idx),
-    consistencyPrevWeek: consistency(list, prevMon, prevEnd, idx),
-    done30: doneIn(addDays(today, -29), today),
-    donePrev30: doneIn(addDays(today, -59), addDays(today, -30)),
-    activeGoals: goals.filter((g) => g.status !== 'completed').length,
-    overdueGoals: goals.filter((g) => g.status === 'overdue').length,
-    inReview: goals.filter((g) => g.status === 'in_review').length,
+    from, to,
+    solved: rows.reduce((s, r) => s + r.solved, 0),
+    pct: team.pct,
+    hitAll: rows.filter((r) => r.c.slots > 0 && r.c.met === r.c.slots).sort((a, b) => b.solved - a.solved),
+    missed: rows.filter((r) => r.c.slots > 0 && r.c.met < r.c.slots && r.solved > 0).sort((a, b) => a.c.pct - b.c.pct),
+    quiet: rows.filter((r) => r.solved === 0 && r.c.slots > 0),
+    notLinked: list.filter((p) => !p.leetcode_username),
+    onLeave: rows.filter((r) => r.leaveDays > 0),
   }
 }
 
-export function upcoming(ids, idx, data, days = 14) {
-  const { today } = idx
-  const end = addDays(today, days)
-  const goals = data.goals.filter((g) => ids.has(g.user_id) && !['completed', 'in_review'].includes(g.status) && g.target_date >= today && g.target_date <= end)
-    .map((g) => ({ key: `g-${g.id}`, date: g.target_date, kind: 'goal', person: idx.personBy.get(g.user_id), title: g.title, goal: g }))
-  const acts = data.actions.filter((a) => ids.has(a.trainer_id) && !a.done && a.due_date && a.due_date >= today && a.due_date <= end)
-    .map((a) => ({ key: `a-${a.id}`, date: a.due_date, kind: 'action', person: idx.personBy.get(a.trainer_id), title: a.title, action: a }))
-  return [...goals, ...acts].filter((x) => x.person).sort((a, b) => a.date.localeCompare(b.date))
+const STREAK_MILESTONES = [5, 10, 20, 30, 50, 75, 100, 150, 200]
+const TOTAL_MILESTONES = [50, 100, 150, 200, 300, 400, 500, 750, 1000, 1500, 2000]
+// This week's top solvers and anyone who passed a milestone
+export function leaderboard(ids, idx, data) {
+  const from = mondayOf(idx.today)
+  const list = [...ids].map((id) => idx.personBy.get(id)).filter(Boolean)
+  const week = list.map((p) => {
+    const mine = data.solves.filter((s) => s.user_id === p.id && s.solved_on >= from)
+    return { p, n: mine.length, harder: mine.filter((s) => isHard(s.difficulty)).length }
+  }).filter((r) => r.n > 0).sort((a, b) => b.n - a.n || b.harder - a.harder || (a.p.full_name || '').localeCompare(b.p.full_name || ''))
+  const milestones = []
+  for (const p of list) {
+    const lc = idx.lcBy.get(p.id)
+    if (!lc) continue
+    if (STREAK_MILESTONES.includes(lc.streak)) milestones.push({ key: `s-${p.id}`, p, text: `${lc.streak}-day streak` })
+    const weekCount = data.solves.filter((s) => s.user_id === p.id && s.solved_on >= from).length
+    const passed = TOTAL_MILESTONES.filter((m) => lc.total >= m && lc.total - weekCount < m).pop()
+    if (passed) milestones.push({ key: `t-${p.id}`, p, text: `passed ${passed} problems solved` })
+  }
+  return { from, top: week.slice(0, 5), milestones }
 }
 
-const MILESTONES = [5, 10, 20, 30, 50, 75, 100]
-export function recentWins(ids, idx, data) {
-  const from = addDays(idx.today, -7)
-  const wins = data.goals.filter((g) => ids.has(g.user_id) && g.completed_at && istDay(g.completed_at) >= from)
-    .map((g) => ({ key: `w-${g.id}`, person: idx.personBy.get(g.user_id), text: `Completed “${g.title}”`, day: istDay(g.completed_at) }))
-  for (const id of ids) {
-    const r = idx.lcBy.get(id)
-    if (r && MILESTONES.includes(r.streak)) wins.push({ key: `s-${id}`, person: idx.personBy.get(id), text: `Reached a ${r.streak}-day LeetCode streak`, day: idx.today })
+// Topics a person has practised in the synced history, and common ones they haven't
+export const CORE_TOPICS = ['Array', 'String', 'Hash Table', 'Two Pointers', 'Sliding Window', 'Binary Search', 'Stack', 'Linked List',
+  'Tree', 'Graph', 'Heap (Priority Queue)', 'Greedy', 'Dynamic Programming', 'Backtracking', 'Sorting', 'Bit Manipulation']
+export function topicStats(personId, solves) {
+  const counts = new Map()
+  let tagged = 0, untagged = 0
+  const seen = new Set()
+  for (const s of solves) {
+    if (s.user_id !== personId || seen.has(s.problem_slug)) continue
+    seen.add(s.problem_slug)
+    if (!s.tags) { untagged++; continue }
+    tagged++
+    for (const t of s.tags) counts.set(t, (counts.get(t) || 0) + 1)
   }
-  return wins.filter((w) => w.person).sort((a, b) => b.day.localeCompare(a.day))
-}
-
-// Activity timeline for one person
-export function activityFeed(personId, data, comments = [], notes = []) {
-  const items = []
-  const byDay = new Map()
-  for (const s of data.solves.filter((x) => x.user_id === personId)) {
-    (byDay.get(s.solved_on) || byDay.set(s.solved_on, []).get(s.solved_on)).push(s)
-  }
-  for (const [day, list] of byDay) items.push({ key: `lc-${day}`, day, at: day + 'T23:59:00+05:30', kind: 'leetcode', list })
-  for (const u of data.updates.filter((x) => x.user_id === personId))
-    items.push({ key: `u-${u.id}`, day: istDay(u.created_at), at: u.created_at, kind: 'update', update: u })
-  for (const g of data.goals.filter((x) => x.user_id === personId)) {
-    items.push({ key: `gc-${g.id}`, day: istDay(g.created_at), at: g.created_at, kind: 'goal_created', goal: g })
-    if (g.submitted_at) items.push({ key: `gs-${g.id}`, day: istDay(g.submitted_at), at: g.submitted_at, kind: 'goal_submitted', goal: g })
-    if (g.completed_at) items.push({ key: `gd-${g.id}`, day: istDay(g.completed_at), at: g.completed_at, kind: 'goal_completed', goal: g })
-  }
-  for (const n of notes) items.push({ key: `n-${n.id}`, day: n.meeting_date, at: n.created_at, kind: 'note', note: n })
-  for (const c of comments) items.push({ key: `c-${c.id}`, day: istDay(c.created_at), at: c.created_at, kind: 'comment', comment: c })
-  return items.sort((a, b) => (b.at > a.at ? 1 : -1))
+  const top = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  const gaps = CORE_TOPICS.filter((t) => !counts.has(t))
+  return { top, gaps, tagged, untagged }
 }

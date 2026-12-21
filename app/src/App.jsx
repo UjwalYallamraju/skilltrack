@@ -10,6 +10,7 @@ import Shell from './components/Shell'
 import { PageSkeleton } from './components/ui'
 
 const Team = lazy(() => import('./pages/Team'))
+const Daily = lazy(() => import('./pages/Daily'))
 const Person = lazy(() => import('./pages/Person'))
 const MyWork = lazy(() => import('./pages/MyWork'))
 const Reports = lazy(() => import('./pages/Reports'))
@@ -79,6 +80,7 @@ export default function App() {
           <Routes>
             <Route path="/" element={<Navigate to={home} replace />} />
             <Route path="/team" element={<Team />} />
+            <Route path="/daily" element={<Daily />} />
             <Route path="/people/:id" element={<Person />} />
             {!me.realAdmin && <Route path="/my" element={<MyWork />} />}
             <Route path="/reports" element={<Reports />} />
