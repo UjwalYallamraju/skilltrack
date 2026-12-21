@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { Crown, Layers, Pencil, Plus, Search, Trash2, UserMinus, Users, TriangleAlert } from 'lucide-react'
+import { CalendarDays, Crown, Layers, Pencil, Plus, Search, Trash2, Trophy, UserMinus, Users, TriangleAlert } from 'lucide-react'
 import { useMe } from '../lib/me'
-import { useGroups, useProfiles } from '../lib/queries'
+import { useGroups, useHolidays, useProfiles, useSettings } from '../lib/queries'
 import { ALLOWED_DOMAIN } from '../lib/supabase'
 import * as api from '../lib/data'
-import { fmtDate } from '../lib/dates'
-import { useAction } from '../components/goals'
+import { fmtDate, isWeekend, todayIST } from '../lib/dates'
+import { useAction } from '../lib/useAction'
 import { PersonLink } from '../components/people'
 import { Badge, Button, EmptyState, ErrorNote, IconButton, Modal, PageHeader, PageSkeleton, Tabs, useFeedback } from '../components/ui'
 
@@ -17,16 +17,17 @@ export default function Settings() {
   const tab = loc.pathname.split('/')[2] || 'members'
   const tabs = [
     { id: 'members', label: 'Members', icon: Users },
-    ...(isAdmin ? [{ id: 'groups', label: 'Groups', icon: Layers }] : []),
+    ...(isAdmin ? [{ id: 'groups', label: 'Groups', icon: Layers }, { id: 'holidays', label: 'Holidays & leaderboard', icon: CalendarDays }] : []),
   ]
   return (
     <>
-      <PageHeader title="Settings" subtitle={isAdmin ? 'People, roles, groups and daily targets' : 'Daily targets for the people in your groups'} />
+      <PageHeader title="Settings" subtitle={isAdmin ? 'People, roles, groups, daily targets and holidays' : 'Daily targets for the people in your groups'} />
       <Tabs tabs={tabs} value={tab} onChange={(t) => nav(`/settings/${t}`)} className="mb-5" />
       <Routes>
         <Route index element={<Navigate to="members" replace />} />
         <Route path="members" element={<Members />} />
         {isAdmin && <Route path="groups" element={<Groups />} />}
+        {isAdmin && <Route path="holidays" element={<Holidays />} />}
         <Route path="*" element={<Navigate to="members" replace />} />
       </Routes>
     </>
@@ -55,15 +56,15 @@ function Members() {
   }
   return (
     <div className="flex flex-col gap-4">
-      {me.isAdmin ? <RolesHelp /> : <p className="m-0 text-sm text-muted">Set each person's daily LeetCode target. Weekdays only.</p>}
+      {me.isAdmin ? <RolesHelp /> : <p className="m-0 text-sm text-muted">Set each person's daily LeetCode target, and how many of those must be Medium or Hard. Working days only.</p>}
       <label className="relative max-w-sm">
         <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-faint" aria-hidden />
         <input className="input pl-9" placeholder="Search members" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search members" />
       </label>
       <div className="card overflow-x-auto">
-        <table className="w-full border-collapse text-sm min-w-[820px]">
+        <table className="w-full border-collapse text-sm min-w-[900px]">
           <thead className="bg-canvas border-b border-line"><tr className="text-left text-xs text-muted">
-            {['Person', 'Groups', 'LeetCode', 'Daily target', 'Role', 'Leads', 'Joined'].map((h) => <th key={h} scope="col" className="px-4 py-2.5 font-semibold">{h}</th>)}
+            {['Person', 'Groups', 'LeetCode', 'Daily target', 'Medium+', 'Role', 'Leads', 'Joined'].map((h) => <th key={h} scope="col" className="px-4 py-2.5 font-semibold">{h}</th>)}
           </tr></thead>
           <tbody>
             {list.map((p) => (
@@ -78,6 +79,12 @@ function Members() {
                   </select>}
                 </td>
                 <td className="px-4 py-2.5">
+                  {p.role === 'admin' || !p.daily_target ? <span className="text-faint">—</span> : <select className="input h-9 w-[90px]" value={Math.min(p.min_medium || 0, p.daily_target)} aria-label={`Medium or Hard per day for ${p.full_name}`}
+                    onChange={(e) => run(() => api.updateProfile(p.id, { min_medium: Number(e.target.value) }), 'Saved', ['profiles', 'lcSummary'])}>
+                    {Array.from({ length: p.daily_target + 1 }, (_, i) => <option key={i} value={i}>{i === 0 ? 'Any' : i}</option>)}
+                  </select>}
+                </td>
+                <td className="px-4 py-2.5">
                   {me.isAdmin ? (
                     <select className="input h-9 w-[130px]" value={p.role} onChange={(e) => setRole(p, e.target.value)} aria-label={`Role for ${p.full_name}`}>
                       <option value="trainer">Trainer</option><option value="admin">Admin</option>
@@ -88,7 +95,7 @@ function Members() {
                 <td className="px-4 py-2.5 text-muted whitespace-nowrap">{fmtDate(p.created_at)}</td>
               </tr>
             ))}
-            {list.length === 0 && <tr><td colSpan={7}><EmptyState icon={Users} title="No members found" /></td></tr>}
+            {list.length === 0 && <tr><td colSpan={8}><EmptyState icon={Users} title="No members found" /></td></tr>}
           </tbody>
         </table>
       </div>
@@ -230,11 +237,75 @@ function AddMembers({ group, people, onClose }) {
   )
 }
 
+// ------------------------------------------------------------------ Holidays & leaderboard
+function Holidays() {
+  const run = useAction()
+  const { confirm } = useFeedback()
+  const holidays = useHolidays()
+  const settings = useSettings()
+  const today = todayIST()
+  const [day, setDay] = useState('')
+  const [name, setName] = useState('')
+  const [showPast, setShowPast] = useState(false)
+  if (holidays.error || settings.error) return <ErrorNote error={holidays.error || settings.error} />
+  if (!holidays.data || !settings.data) return <PageSkeleton />
+  const list = holidays.data.filter((h) => showPast || h.day >= today)
+  async function add(e) {
+    e.preventDefault()
+    if (!day || !name.trim()) return
+    if (await run(() => api.saveHoliday(day, name.trim()), 'Holiday saved', ['holidays', 'lcSummary'])) { setDay(''); setName('') }
+  }
+  async function remove(h) {
+    if (!(await confirm({ title: `Remove ${h.name}?`, message: `${fmtDate(h.day)} will count as a normal working day again.`, confirmLabel: 'Remove holiday', danger: true }))) return
+    run(() => api.deleteHoliday(h.day), 'Holiday removed', ['holidays', 'lcSummary'])
+  }
+  return (
+    <div className="flex flex-col gap-5">
+      <section className="card p-5 flex flex-col gap-4">
+        <div>
+          <h2 className="m-0 text-[15px] font-semibold">Holidays</h2>
+          <p className="m-0 mt-0.5 text-[13px] text-muted">Holidays apply to everyone: they don't break streaks or count against days on target. For one person's time off, add leave on their page.</p>
+        </div>
+        <form onSubmit={add} className="flex flex-wrap gap-2 items-end">
+          <label className="label">Date<input type="date" className="input" value={day} onChange={(e) => setDay(e.target.value)} required /></label>
+          <label className="label flex-1 min-w-[200px]">Name<input className="input" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} placeholder="e.g. Diwali" required /></label>
+          <Button type="submit" icon={Plus} disabled={!day || !name.trim()}>Add holiday</Button>
+        </form>
+        {day && isWeekend(day) && <p className="m-0 text-xs text-warn-fg">That date is a weekend, which never counts anyway.</p>}
+        {list.length === 0 ? <p className="m-0 text-sm text-muted">{showPast ? 'No holidays yet.' : 'No upcoming holidays.'}</p> : (
+          <ul className="list-none p-0 m-0">
+            {list.map((h) => (
+              <li key={h.day} className={`flex items-center gap-3 py-2 border-t border-line first:border-t-0 text-sm ${h.day < today ? 'text-muted' : ''}`}>
+                <span className="w-[150px] flex-none">{fmtDate(h.day, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                <span className="flex-1">{h.name}</span>
+                <IconButton icon={Trash2} label={`Remove ${h.name}`} onClick={() => remove(h)} />
+              </li>
+            ))}
+          </ul>
+        )}
+        <label className="flex items-center gap-2 text-[13px] text-muted cursor-pointer w-fit"><input type="checkbox" checked={showPast} onChange={(e) => setShowPast(e.target.checked)} className="w-4 h-4 accent-[#3B4BD8]" />Show past holidays</label>
+      </section>
+
+      <section className="card p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="min-w-0">
+          <h2 className="m-0 text-[15px] font-semibold flex items-center gap-2"><Trophy size={16} aria-hidden />Leaderboard</h2>
+          <p className="m-0 mt-0.5 text-[13px] text-muted max-w-xl">Shows this week's top solvers and milestones (streaks, problem totals) on the Trainers and Team pages, to everyone who can see those people.</p>
+        </div>
+        <label className="flex items-center gap-2 text-sm font-semibold cursor-pointer">
+          <input type="checkbox" className="w-5 h-5 accent-[#3B4BD8]" checked={settings.data.show_leaderboard !== false}
+            onChange={(e) => run(() => api.updateSettings({ show_leaderboard: e.target.checked }), e.target.checked ? 'Leaderboard on' : 'Leaderboard off', ['settings'])} />
+          {settings.data.show_leaderboard !== false ? 'On' : 'Off'}
+        </label>
+      </section>
+    </div>
+  )
+}
+
 function RolesHelp() {
   const roles = [
-    { name: 'Trainer', who: 'Everyone', what: 'Tracks their own LeetCode and sees teammates in their groups.' },
-    { name: 'Group lead', who: 'A trainer you mark as lead in Groups', what: 'Sees everyone in the groups they lead, sets their daily targets and gets Reports.' },
-    { name: 'Admin', who: 'Chosen in the Role column below', what: 'Sees every trainer, manages groups and changes roles. Their own LeetCode is not tracked.' },
+    { name: 'Trainer', who: 'Everyone', what: 'Tracks their own LeetCode, records their own leave and sees teammates in their groups.' },
+    { name: 'Group lead', who: 'A trainer you mark as lead in Groups', what: 'Sees everyone in the groups they lead, sets their daily targets, records their leave and gets Reports.' },
+    { name: 'Admin', who: 'Chosen in the Role column below', what: 'Sees every trainer, manages groups, holidays and roles. Their own LeetCode is not tracked.' },
   ]
   return (
     <div className="card p-5 flex flex-col gap-3">
