@@ -2,14 +2,17 @@
 // POST {}                      -> sync every trainer with a LeetCode username (used by the schedule)
 // POST { user_id: "…" }        -> sync one trainer ("Sync" button)
 // POST { user_ids: ["…", …] }  -> sync several trainers ("Sync everyone" button for leads)
+// Who may call it: the schedule (with the secret kept in private.settings), or a signed-in user
+// (Clerk token): anyone for themselves, group leads for their members, admins for everyone.
 // Only public LeetCode data is read, and each person is synced at most once every 2 minutes.
 // LeetCode's public API returns only the last 20 accepted solutions, so the schedule runs often.
 import postgres from 'npm:postgres@3.4.5'
+import { createLocalJWKSet, jwtVerify } from 'npm:jose@5.9.6'
 
 const sql = postgres(Deno.env.get('SUPABASE_DB_URL')!, { prepare: false, max: 1 })
 const cors = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-sync-secret',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
 const json = (body: unknown, status = 200) =>
@@ -37,6 +40,67 @@ const PROFILE_Q = `query p($username: String!) {
   recentAcSubmissionList(username: $username, limit: 20) { title titleSlug timestamp }
 }`
 const QUESTION_Q = `query q($titleSlug: String!) { question(titleSlug: $titleSlug) { difficulty topicTags { name } } }`
+
+// ---------- who is calling ----------
+const CLERK_ISSUER = 'https://cuddly-glowworm-2300.clerk.accounts.dev'
+// Clerk's public signing keys, refreshed every 10 minutes (or sooner if a token uses an unknown key)
+let keys: { at: number; set: ReturnType<typeof createLocalJWKSet> } | null = null
+async function clerkKeys(force = false) {
+  if (!keys || force || Date.now() - keys.at > 600_000) {
+    const res = await fetch(`${CLERK_ISSUER}/.well-known/jwks.json`)
+    if (!res.ok) throw new Error('Could not load Clerk keys')
+    keys = { at: Date.now(), set: createLocalJWKSet(await res.json()) }
+  }
+  return keys.set
+}
+let cachedSecret: string | null = null
+async function scheduleSecret() {
+  if (cachedSecret) return cachedSecret
+  const r = await sql`select value from private.settings where key = 'sync_secret'`
+  cachedSecret = r[0]?.value ?? null
+  return cachedSecret
+}
+function sameText(a: string, b: string) {
+  if (a.length !== b.length) return false
+  let d = 0
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return d === 0
+}
+type Caller = { kind: 'schedule' } | { kind: 'user'; id: string; admin: boolean }
+async function whoIsCalling(req: Request): Promise<Caller | null> {
+  const secret = req.headers.get('x-sync-secret')
+  if (secret) {
+    const real = await scheduleSecret()
+    return real && sameText(secret, real) ? { kind: 'schedule' } : null
+  }
+  const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '')
+  if (!token) return null
+  try {
+    let payload
+    try { payload = (await jwtVerify(token, await clerkKeys(), { issuer: CLERK_ISSUER })).payload }
+    catch (e) {
+      if ((e as { code?: string })?.code !== 'ERR_JWKS_NO_MATCHING_KEY') throw e
+      payload = (await jwtVerify(token, await clerkKeys(true), { issuer: CLERK_ISSUER })).payload  // Clerk rotated its keys
+    }
+    if (!payload.sub) return null
+    const me = await sql`select id, role from public.profiles where id = ${payload.sub}`
+    if (!me[0]) return null
+    return { kind: 'user', id: me[0].id, admin: me[0].role === 'admin' }
+  } catch {
+    return null
+  }
+}
+// The people (of those asked for) this user may sync: themselves, members of groups they lead, or anyone for admins
+async function allowedIds(caller: { id: string; admin: boolean }, ids: string[]) {
+  if (caller.admin) return ids
+  const rows = await sql`
+    select p.id from public.profiles p
+    where p.id = any(${ids})
+      and (p.id = ${caller.id}
+           or exists (select 1 from public.group_members l join public.group_members m on m.group_id = l.group_id
+                      where l.user_id = ${caller.id} and l.is_lead and m.user_id = p.id))`
+  return rows.map((r: { id: string }) => r.id)
+}
 
 const istDate = (unixSeconds: number) => new Date((unixSeconds + 19800) * 1000).toISOString().slice(0, 10)
 
@@ -112,10 +176,21 @@ async function backfillTopics(limit = 25) {
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
   try {
+    const caller = await whoIsCalling(req)
+    if (!caller) return json({ error: 'Sign in to sync with LeetCode.' }, 401)
     const body = await req.json().catch(() => ({}))
     const one: string | undefined = typeof body?.user_id === 'string' ? body.user_id : undefined
     const many: string[] | null = Array.isArray(body?.user_ids) ? body.user_ids.filter((x: unknown) => typeof x === 'string').slice(0, 200) : null
-    const ids = one ? [one] : many
+    let ids = one ? [one] : many
+    if (caller.kind === 'user') {
+      if (!ids) {
+        if (!caller.admin) return json({ error: 'Only admins can sync everyone at once.' }, 403)
+      } else {
+        const allowed = await allowedIds(caller, ids)
+        if (one && allowed.length === 0) return json({ error: 'You can only sync yourself or people in your groups.' }, 403)
+        ids = allowed
+      }
+    }
     const people = ids
       ? await sql`select p.id, p.leetcode_username from public.profiles p
                   left join public.leetcode_stats s on s.user_id = p.id
@@ -138,7 +213,7 @@ Deno.serve(async (req) => {
       }
       await sleep(400)
     }
-    const filled = one ? 0 : await backfillTopics().catch(() => 0)
+    const filled = caller.kind === 'schedule' ? await backfillTopics().catch(() => 0) : 0
 
     const ok = results.filter((r: any) => r.ok)
     const newProblems = ok.reduce((s: number, r: any) => s + (r.added || 0), 0)
