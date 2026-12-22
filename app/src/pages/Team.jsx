@@ -3,7 +3,9 @@ import { useNavigate } from 'react-router-dom'
 import { ArrowDown, ArrowUp, Download, RefreshCw, Search, TriangleAlert, Users } from 'lucide-react'
 import { useMe } from '../lib/me'
 import { useTeamData } from '../lib/queries'
-import { buildIndex, groupsOf, lastWeekSummary, leaderboard, personStats, relDay, scopeIds, targetLabel, teammateIds } from '../lib/insights'
+import { buildIndex, groupsOf, lastWeekSummary, leaderboard, personStats, relDay, scopeIds, syncHealth, targetLabel, teammateIds } from '../lib/insights'
+import { fmtDateTime } from '../lib/dates'
+import { Link } from 'react-router-dom'
 import { download, syncMany, toCsv } from '../lib/data'
 import { useRefresh } from '../lib/queries'
 import { LastWeekCard, LeaderboardCard } from '../components/summary'
@@ -43,7 +45,8 @@ export default function Team() {
       return { p, s, groups: groupsOf(p.id, data.groups) }
     })
     const board = data.settings?.show_leaderboard === false ? null : leaderboard(ids, idx, data)
-    return { rows, groups, board, week: me.isManager && ids.size ? lastWeekSummary(ids, idx, data) : null }
+    const health = me.isManager ? syncHealth(data.lc, data.people.filter((p) => ids.has(p.id))) : null
+    return { health, rows, groups, board, week: me.isManager && ids.size ? lastWeekSummary(ids, idx, data) : null }
   }, [data, me])
 
   if (error) return <ErrorNote error={error} />
@@ -91,6 +94,13 @@ export default function Team() {
           <Button variant="secondary" icon={Download} onClick={exportCsv}>Export CSV</Button>
         </>} />
 
+      {view.health?.level === 'down' && (
+        <div role="alert" className="mb-5 rounded-xl px-4 py-3 bg-bad-bg text-bad-fg text-sm flex flex-wrap items-center gap-x-3 gap-y-1">
+          <TriangleAlert size={16} aria-hidden className="flex-none" />
+          <span className="flex-1 min-w-[240px]"><b>LeetCode sync isn't working.</b> {view.health.lastSuccess ? `Nothing has synced since ${fmtDateTime(view.health.lastSuccess)}, so today's numbers may be behind.` : 'Nothing has synced yet.'}</span>
+          {me.isAdmin && <Link to="/settings/health" className="font-semibold text-bad-fg">See details</Link>}
+        </div>
+      )}
       {(view.week || view.board) && (
         <div className={`grid gap-5 mb-5 ${view.week && view.board ? 'lg:grid-cols-[3fr_2fr]' : ''}`}>
           {view.week && <LastWeekCard summary={view.week} />}
