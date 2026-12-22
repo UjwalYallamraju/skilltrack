@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
   ChartColumn, ChevronsUpDown, Code, Ellipsis, LogOut, Monitor, Moon, Search, Sun, User, Users,
-  Settings, Table2,
+  LockKeyhole, Settings, Table2,
 } from 'lucide-react'
 import { useMe } from '../lib/me'
 import { useGroups, useProfiles } from '../lib/queries'
@@ -16,6 +16,7 @@ function useNav() {
     ...(me.realAdmin ? [] : [{ to: '/my', label: 'My LeetCode', icon: Code }]),
     ...(me.isManager ? [] : [{ to: '/team', label: 'Team', icon: Users }, { to: '/daily', label: 'Daily table', icon: Table2 }]),
     { to: '/reports', label: 'Reports', icon: ChartColumn },
+    ...(me.realAdmin ? [{ to: '/my', label: 'My progress', icon: LockKeyhole }] : []),
     ...(me.isManager ? [{ to: '/settings', label: 'Settings', icon: Settings }] : []),
   ]
 }
