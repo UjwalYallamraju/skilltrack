@@ -3,6 +3,8 @@ import {
   ArrowDownRight, ArrowUpRight, CircleAlert, CircleCheck, Loader2, Minus, X,
 } from 'lucide-react'
 
+import { reportError } from '../lib/errors'
+
 const cx = (...c) => c.filter(Boolean).join(' ')
 
 // ---------------------------------------------------------------- Button
@@ -177,6 +179,8 @@ export function PageSkeleton() {
 export const Spinner = PageSkeleton
 
 export function ErrorNote({ error }) {
+  // a data-loading failure is worth knowing about: record it (once per message)
+  useEffect(() => { if (error) reportError(error, 'Shown to the user as an error message') }, [error])
   if (!error) return null
   return (
     <p role="alert" className="m-0 flex gap-2 items-start text-sm text-bad-fg bg-bad-bg rounded-lg px-3 py-2">

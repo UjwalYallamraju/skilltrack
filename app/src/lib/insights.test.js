@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildIndex, consistency, lastWeekSummary, leaderboard, personStats, relDay, scopeIds, targetLabel,
-  teammateIds, topicStats, trackingStart,
+  syncHealth, teammateIds, topicStats, trackingStart,
 } from './insights'
 import { mondayOf, rangeOf } from './ranges'
 
@@ -210,5 +210,32 @@ describe('date ranges for the Daily table', () => {
     expect(relDay(TODAY, TODAY)).toBe('today')
     expect(relDay('2026-12-20', TODAY)).toBe('yesterday')
     expect(relDay(null, TODAY)).toBe('never')
+  })
+})
+
+describe('sync health', () => {
+  const now = new Date('2026-12-21T06:00:00Z').getTime()
+  const ago = (h) => new Date(now - h * 3.6e6).toISOString()
+  const people = [person('a'), person('b'), person('c'), person('d'), person('x', { leetcode_username: null }), person('adm', { role: 'admin' })]
+  it('is ok when recent syncs worked', () => {
+    const lc = ['a', 'b', 'c', 'd'].map((id) => ({ user_id: id, synced_at: ago(0.3) }))
+    expect(syncHealth(lc, people, now)).toMatchObject({ level: 'ok', linked: 4 })
+  })
+  it('flags a few failing trainers', () => {
+    const lc = [{ user_id: 'a', synced_at: ago(0.3) }, { user_id: 'b', synced_at: ago(0.3) }, { user_id: 'c', synced_at: ago(0.3) }, { user_id: 'd', synced_at: ago(5), sync_error: 'LeetCode user "d" not found' }]
+    const h = syncHealth(lc, people, now)
+    expect(h.level).toBe('some')
+    expect(h.failing.map((r) => r.user_id)).toEqual(['d'])
+  })
+  it('says the sync is down when nothing worked for 2 hours', () => {
+    const lc = ['a', 'b', 'c', 'd'].map((id) => ({ user_id: id, synced_at: ago(3) }))
+    expect(syncHealth(lc, people, now).level).toBe('down')
+  })
+  it('says the sync is down when half the team is failing', () => {
+    const lc = ['a', 'b', 'c', 'd'].map((id, i) => ({ user_id: id, synced_at: ago(0.2), sync_error: i < 2 ? 'LeetCode answered 429' : null }))
+    expect(syncHealth(lc, people, now).level).toBe('down')
+  })
+  it('ignores admins and people without LeetCode', () => {
+    expect(syncHealth([], [person('x', { leetcode_username: null }), person('adm', { role: 'admin' })], now).level).toBe('ok')
   })
 })

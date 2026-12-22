@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth, useClerk, useUser } from '@clerk/react'
 import { setTokenGetter } from './lib/supabase'
 import { ensureProfile, getMyMemberships } from './lib/data'
@@ -8,6 +8,8 @@ import { queryClient } from './lib/queries'
 import Auth, { NoAccess } from './pages/Auth'
 import Shell from './components/Shell'
 import { PageSkeleton } from './components/ui'
+import ErrorBoundary from './components/ErrorBoundary'
+import { installErrorReporting } from './lib/errors'
 
 const Team = lazy(() => import('./pages/Team'))
 const Daily = lazy(() => import('./pages/Daily'))
@@ -21,8 +23,11 @@ export default function App() {
   const { isLoaded, isSignedIn, userId, getToken } = useAuth()
   const { user } = useUser()
   const { signOut } = useClerk()
+  const loc = useLocation()
   const [profile, setProfile] = useState(null)
   const [denied, setDenied] = useState(null)
+
+  useEffect(() => { installErrorReporting() }, [])
 
   // Every Supabase request carries the Clerk session token
   useEffect(() => { setTokenGetter(() => getToken()) }, [getToken])
@@ -76,6 +81,7 @@ export default function App() {
   return (
     <MeContext.Provider value={me}>
       <Shell>
+        <ErrorBoundary resetKey={loc.pathname}>
         <Suspense fallback={<PageSkeleton />}>
           <Routes>
             <Route path="/" element={<Navigate to={home} replace />} />
@@ -89,6 +95,7 @@ export default function App() {
             <Route path="*" element={<Navigate to={home} replace />} />
           </Routes>
         </Suspense>
+        </ErrorBoundary>
       </Shell>
     </MeContext.Provider>
   )

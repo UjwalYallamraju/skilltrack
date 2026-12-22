@@ -59,6 +59,11 @@ export const getHolidays = () => q(supabase.from('holidays').select('*').order('
 export const saveHoliday = (day, name) => q(supabase.from('holidays').upsert({ day, name }, { onConflict: 'day' }))
 export const deleteHoliday = (day) => q(supabase.from('holidays').delete().eq('day', day))
 
+// ---------- website errors (Settings → Health) ----------
+export const reportClientError = (row) => q(supabase.from('client_errors').insert(row))
+export const getClientErrors = () => q(supabase.from('client_errors').select('*').order('created_at', { ascending: false }).limit(100))
+export const clearClientErrors = () => q(supabase.from('client_errors').delete().gte('id', 0))
+
 // ---------- LeetCode ----------
 export const getLeetcodeSummary = () => all(() => supabase.from('leetcode_summary').select('*').order('full_name').order('user_id'))
 export const getSolvesSince = (days = 7, userId) => all(() => {

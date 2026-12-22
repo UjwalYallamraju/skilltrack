@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { CalendarDays, Crown, Layers, Pencil, Plus, Search, Trash2, Trophy, UserMinus, Users, TriangleAlert } from 'lucide-react'
+import { Activity, CalendarDays, ChevronDown, ChevronRight, Crown, RefreshCw, Layers, Pencil, Plus, Search, Trash2, Trophy, UserMinus, Users, TriangleAlert } from 'lucide-react'
 import { useMe } from '../lib/me'
-import { useGroups, useHolidays, useProfiles, useSettings } from '../lib/queries'
+import { useGroups, useHolidays, useLcSummary, useProfiles, useSettings } from '../lib/queries'
+import { useQuery } from '@tanstack/react-query'
+import { syncHealth } from '../lib/insights'
 import { ALLOWED_DOMAIN } from '../lib/supabase'
 import * as api from '../lib/data'
-import { fmtDate, isWeekend, todayIST } from '../lib/dates'
+import { fmtDate, fmtDateTime, isWeekend, todayIST } from '../lib/dates'
 import { useAction } from '../lib/useAction'
 import { PersonLink } from '../components/people'
 import { Badge, Button, EmptyState, ErrorNote, IconButton, Modal, PageHeader, PageSkeleton, Tabs, useFeedback } from '../components/ui'
@@ -17,7 +19,7 @@ export default function Settings() {
   const tab = loc.pathname.split('/')[2] || 'members'
   const tabs = [
     { id: 'members', label: 'Members', icon: Users },
-    ...(isAdmin ? [{ id: 'groups', label: 'Groups', icon: Layers }, { id: 'holidays', label: 'Holidays & leaderboard', icon: CalendarDays }] : []),
+    ...(isAdmin ? [{ id: 'groups', label: 'Groups', icon: Layers }, { id: 'holidays', label: 'Holidays & leaderboard', icon: CalendarDays }, { id: 'health', label: 'Health', icon: Activity }] : []),
   ]
   return (
     <>
@@ -28,6 +30,7 @@ export default function Settings() {
         <Route path="members" element={<Members />} />
         {isAdmin && <Route path="groups" element={<Groups />} />}
         {isAdmin && <Route path="holidays" element={<Holidays />} />}
+        {isAdmin && <Route path="health" element={<Health />} />}
         <Route path="*" element={<Navigate to="members" replace />} />
       </Routes>
     </>
@@ -296,6 +299,91 @@ function Holidays() {
             onChange={(e) => run(() => api.updateSettings({ show_leaderboard: e.target.checked }), e.target.checked ? 'Leaderboard on' : 'Leaderboard off', ['settings'])} />
           {settings.data.show_leaderboard !== false ? 'On' : 'Off'}
         </label>
+      </section>
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------ Health (admins)
+function Health() {
+  const run = useAction()
+  const { confirm } = useFeedback()
+  const lc = useLcSummary()
+  const people = useProfiles()
+  const errors = useQuery({ queryKey: ['clientErrors'], queryFn: api.getClientErrors })
+  const [syncing, setSyncing] = useState(false)
+  const [open, setOpen] = useState(null)
+  const { toast } = useFeedback()
+  if (lc.error || people.error) return <ErrorNote error={lc.error || people.error} />
+  if (!lc.data || !people.data) return <PageSkeleton />
+  const h = syncHealth(lc.data, people.data)
+  const byId = Object.fromEntries(people.data.map((p) => [p.id, p]))
+  const toneClass = { ok: 'bg-ok-bg text-ok-fg', some: 'bg-warn-bg text-warn-fg', down: 'bg-bad-bg text-bad-fg' }[h.level]
+  async function syncAll() {
+    setSyncing(true)
+    try { const r = await api.syncMany(people.data.filter((p) => p.leetcode_username && p.role !== 'admin').map((p) => p.id)); toast(r?.message || 'Synced'); await lc.refetch() }
+    catch (e) { toast(e.message, 'bad') } finally { setSyncing(false) }
+  }
+  async function clear() {
+    if (!(await confirm({ title: 'Clear all recorded errors?', message: 'The list is emptied. New errors will still be recorded.', confirmLabel: 'Clear errors', danger: true }))) return
+    run(() => api.clearClientErrors(), 'Errors cleared', ['clientErrors'])
+  }
+  const list = errors.data || []
+  return (
+    <div className="flex flex-col gap-5">
+      <section className="card p-5 flex flex-col gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="m-0 text-[15px] font-semibold">LeetCode sync</h2>
+            <p className="m-0 mt-0.5 text-[13px] text-muted">Runs every 30 minutes for the {h.linked} trainer{h.linked === 1 ? '' : 's'} with LeetCode linked.</p>
+          </div>
+          <Button size="sm" variant="secondary" icon={RefreshCw} loading={syncing} onClick={syncAll} disabled={!h.linked}>Sync everyone now</Button>
+        </div>
+        <div className={`rounded-lg px-4 py-3 text-sm ${toneClass}`}>
+          {h.level === 'ok' && <>Working. Last successful sync {h.lastSuccess ? fmtDateTime(h.lastSuccess) : '—'}.</>}
+          {h.level === 'some' && <>Working, but {h.failing.length + h.stale.length} trainer{h.failing.length + h.stale.length === 1 ? ' has' : 's have'} a problem (below). Last successful sync {fmtDateTime(h.lastSuccess)}.</>}
+          {h.level === 'down' && <><b>The sync looks broken.</b> {h.lastSuccess ? `Nothing has synced since ${fmtDateTime(h.lastSuccess)}.` : 'Nothing has synced yet.'} {h.failing.length ? `${h.failing.length} trainers are failing.` : ''} Numbers on the site may be out of date; trainers can still use Log problem.</>}
+        </div>
+        {(h.failing.length > 0 || h.stale.length > 0) && (
+          <ul className="list-none p-0 m-0">
+            {[...h.failing, ...h.stale].map((r) => (
+              <li key={r.user_id} className="flex flex-wrap gap-x-3 gap-y-0.5 py-2 border-t border-line first:border-t-0 text-sm">
+                <span className="font-semibold min-w-[160px]">{byId[r.user_id]?.full_name || r.user_id}</span>
+                <span className="text-muted">@{byId[r.user_id]?.leetcode_username}</span>
+                <span className="text-warn-fg flex-1">{r.sync_error || (r.synced_at ? `Last synced ${fmtDateTime(r.synced_at)}` : 'Never synced')}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="m-0 text-xs text-muted">"User not found" usually means a typo in their LeetCode username (they can fix it on My LeetCode). "429" means LeetCode is limiting requests; it clears on its own.</p>
+      </section>
+
+      <section className="card p-5 flex flex-col gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="m-0 text-[15px] font-semibold">Website errors</h2>
+            <p className="m-0 mt-0.5 text-[13px] text-muted">Problems people hit while using SkillTrack, newest first (last 100).</p>
+          </div>
+          {list.length > 0 && <Button size="sm" variant="secondary" icon={Trash2} onClick={clear}>Clear</Button>}
+        </div>
+        {errors.error ? <ErrorNote error={errors.error} /> : !errors.data ? <p className="m-0 text-sm text-muted">Loading…</p> : list.length === 0 ? (
+          <p className="m-0 text-sm text-ok-fg">No errors recorded.</p>
+        ) : (
+          <ul className="list-none p-0 m-0">
+            {list.map((e) => (
+              <li key={e.id} className="py-2 border-t border-line first:border-t-0 text-sm">
+                <button type="button" onClick={() => setOpen(open === e.id ? null : e.id)} aria-expanded={open === e.id}
+                  className="w-full flex flex-wrap items-start gap-x-3 gap-y-0.5 text-left bg-transparent border-0 p-0 cursor-pointer text-ink">
+                  {open === e.id ? <ChevronDown size={15} className="mt-0.5 text-muted" aria-hidden /> : <ChevronRight size={15} className="mt-0.5 text-muted" aria-hidden />}
+                  <span className="text-muted whitespace-nowrap w-[120px]">{fmtDateTime(e.created_at)}</span>
+                  <span className="flex-1 min-w-[200px] font-medium break-words">{e.message}</span>
+                  <span className="text-muted">{byId[e.user_id]?.full_name || 'someone'} · {e.page || '—'}</span>
+                </button>
+                {open === e.id && <pre className="m-0 mt-2 ml-6 p-3 rounded-lg bg-canvas text-xs whitespace-pre-wrap break-words max-h-64 overflow-auto">{[e.detail, e.user_agent].filter(Boolean).join('\n\n') || 'No more detail.'}</pre>}
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
     </div>
   )

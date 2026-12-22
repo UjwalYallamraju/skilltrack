@@ -189,3 +189,18 @@ export function topicStats(personId, solves) {
   const gaps = CORE_TOPICS.filter((t) => !counts.has(t))
   return { top, gaps, tagged, untagged }
 }
+
+// Is the LeetCode sync working? It runs every 30 minutes, so nothing new for 2 hours means it has stopped.
+export const SYNC_DOWN_HOURS = 2
+export function syncHealth(lcRows, people, now = Date.now()) {
+  const tracked = new Set(people.filter((p) => p.role !== 'admin' && p.leetcode_username).map((p) => p.id))
+  const rows = lcRows.filter((r) => tracked.has(r.user_id))
+  const hoursSince = (t) => (t ? (now - new Date(t).getTime()) / 3.6e6 : Infinity)
+  const last = rows.map((r) => r.synced_at).filter(Boolean).sort().pop() || null
+  const failing = rows.filter((r) => r.sync_error)
+  const stale = rows.filter((r) => !r.sync_error && hoursSince(r.synced_at) > STALE_SYNC_HOURS)
+  let level = 'ok'
+  if (tracked.size > 0 && (hoursSince(last) > SYNC_DOWN_HOURS || failing.length >= Math.max(2, tracked.size / 2))) level = 'down'
+  else if (failing.length || stale.length) level = 'some'
+  return { level, linked: tracked.size, lastSuccess: last, failing, stale, hoursSinceLast: hoursSince(last) }
+}
