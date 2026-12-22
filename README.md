@@ -58,6 +58,13 @@ Vercel builds this repo automatically on every push to `main`
 ## Supabase settings used
 - Edge Functions → leetcode-sync → "Verify JWT with legacy secret": OFF
 
+## Health (admins: Settings → Health)
+- **LeetCode sync:** whether the 30-minute sync is working, who is failing and why, and a "Sync everyone now" button. Leads and admins also get a red warning on the Trainers page if nothing has synced for 2 hours or half the team is failing.
+- **Website errors:** crashes and failed data loads people hit, with page, browser and details (table `client_errors`; trainers can add errors but only admins can read or clear them). At most 10 reports per page load. A crashed page shows a "Something went wrong" screen with Reload instead of a blank page.
+
+## Performance notes
+- Streaks are worked out day by day, stopping at the first missed working day. Measured with 100 trainers and 6 months of problems: about 15 ms for the whole team; about 0.6 s only if every trainer had a 2-year unbroken streak. A one-query rewrite gave identical results but was slower for normal teams, so it wasn't adopted. Revisit if the team grows past a few hundred people.
+
 ## Automatic checks and deploys (GitHub Actions)
 - **Tests** (`.github/workflows/ci.yml`): every pull request and every push to main runs `npm test` (the calculation tests in `app/src/lib/insights.test.js`) and a production build. Merge only when it's green.
 - **Supabase** (`.github/workflows/supabase.yml`): when files in `supabase/migrations/` or `supabase/functions/` change on main, it applies new database changes (`supabase db push`) and redeploys the sync function. It needs two repository secrets, added once under GitHub > Settings > Secrets and variables > Actions:
