@@ -3,32 +3,11 @@ import { Link } from 'react-router-dom'
 import { Download, Search, Table2 } from 'lucide-react'
 import { useMe } from '../lib/me'
 import { HISTORY_DAYS, useTeamData } from '../lib/queries'
+import { RANGES, rangeOf } from '../lib/ranges'
 import { buildIndex, consistency, groupsOf, scopeIds, targetLabel, teammateIds } from '../lib/insights'
 import { download, toCsv } from '../lib/data'
 import { addDays, daysBetween, fmtDate, isWeekend, todayIST, weekdayShort } from '../lib/dates'
 import { Avatar, Button, EmptyState, ErrorNote, PageHeader, PageSkeleton, Segmented } from '../components/ui'
-
-const mondayOf = (iso) => addDays(iso, -((new Date(iso + 'T00:00:00Z').getUTCDay() + 6) % 7))
-const RANGES = [
-  { value: '7', label: 'Last 7 days' },
-  { value: '15', label: 'Last 15 days' },
-  { value: 'week', label: 'This week' },
-  { value: 'lastweek', label: 'Last week' },
-  { value: 'month', label: 'This month' },
-  { value: 'lastmonth', label: 'Last month' },
-  { value: 'custom', label: 'Custom' },
-]
-function rangeOf(key, today, custom) {
-  switch (key) {
-    case '7': return [addDays(today, -6), today]
-    case '15': return [addDays(today, -14), today]
-    case 'week': return [mondayOf(today), today]
-    case 'lastweek': { const m = addDays(mondayOf(today), -7); return [m, addDays(m, 6)] }
-    case 'month': return [today.slice(0, 8) + '01', today]
-    case 'lastmonth': { const first = today.slice(0, 8) + '01'; const end = addDays(first, -1); return [end.slice(0, 8) + '01', end] }
-    default: return [custom.from, custom.to]
-  }
-}
 
 // Colour of one day's cell: green when the target was met, amber when short on a working day
 function tone(p, d, n, idx, start) {

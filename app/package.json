@@ -4,6 +4,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "test": "vitest run",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -19,7 +20,8 @@
     "@tailwindcss/vite": "4.3.5",
     "@vitejs/plugin-react": "4.7.0",
     "tailwindcss": "4.3.5",
-    "vite": "5.4.21"
+    "vite": "5.4.21",
+    "vitest": "2.1.9"
   },
   "private": true,
   "type": "module"

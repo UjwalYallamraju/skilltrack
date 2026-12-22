@@ -57,3 +57,13 @@ Vercel builds this repo automatically on every push to `main`
 
 ## Supabase settings used
 - Edge Functions → leetcode-sync → "Verify JWT with legacy secret": OFF
+
+## Automatic checks and deploys (GitHub Actions)
+- **Tests** (`.github/workflows/ci.yml`): every pull request and every push to main runs `npm test` (the calculation tests in `app/src/lib/insights.test.js`) and a production build. Merge only when it's green.
+- **Supabase** (`.github/workflows/supabase.yml`): when files in `supabase/migrations/` or `supabase/functions/` change on main, it applies new database changes (`supabase db push`) and redeploys the sync function. It needs two repository secrets, added once under GitHub > Settings > Secrets and variables > Actions:
+  - `SUPABASE_ACCESS_TOKEN`: create one at supabase.com/dashboard/account/tokens
+  - `SUPABASE_DB_PASSWORD`: your database password (Supabase > Project Settings > Database; reset it there if you don't know it)
+  Until both exist, the workflow only prints a reminder.
+- New database changes go in a new file, `supabase/migrations/008_<what>.sql`, `009_…` and so on. Never edit a file that has already been applied. Migrations 002–007 are recorded as applied in `supabase_migrations.schema_migrations`.
+- Run the tests locally with `cd app && npm install && npm test`.
+
