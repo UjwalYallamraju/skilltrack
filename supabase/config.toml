@@ -1,0 +1,6 @@
+# Supabase CLI settings, used by the GitHub workflow that deploys database changes and the sync function.
+project_id = "kabbtpgvglxmmkaevbxy"
+
+[functions.leetcode-sync]
+# The function checks callers itself (schedule secret or Clerk token), so Supabase's own JWT check stays off.
+verify_jwt = false
