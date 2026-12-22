@@ -8,7 +8,7 @@ import { canReview } from '../lib/permissions'
 import * as api from '../lib/data'
 import { fmtDateTime, weekdayShort } from '../lib/dates'
 import { useAction } from '../lib/useAction'
-import { Heatmap, LeavePanel, RecentProblems, TopicsCard } from '../components/leetcode'
+import { Heatmap, LeavePanel, RecentProblems, TargetEditor, TopicsCard } from '../components/leetcode'
 import { Avatar, Badge, Button, Card, EmptyState, ErrorNote, PageSkeleton, StatTile } from '../components/ui'
 
 // One trainer's LeetCode page
@@ -79,26 +79,5 @@ function SyncWarning({ s }) {
       <TriangleAlert size={13} aria-hidden />
       {s.syncError ? `LeetCode sync failing: ${s.syncError}` : s.syncedAt ? `Last synced ${fmtDateTime(s.syncedAt)}. Numbers may be behind.` : 'Not synced with LeetCode yet.'}
     </p>
-  )
-}
-
-function TargetEditor({ person }) {
-  const [v, setV] = useState(String(person.daily_target))
-  const [mm, setMm] = useState(String(person.min_medium || 0))
-  const run = useAction()
-  const dirty = Number(v) !== person.daily_target || Number(mm) !== (person.min_medium || 0)
-  const save = (e) => { e.preventDefault(); run(() => api.updateProfile(person.id, { daily_target: Number(v), min_medium: Math.min(Number(mm), Number(v)) }), 'Daily target updated', ['profiles', 'lcSummary']) }
-  return (
-    <form className="flex flex-wrap items-center gap-2 no-print" onSubmit={save}>
-      <label className="text-xs text-muted" htmlFor="target">Daily target</label>
-      <select id="target" className="input h-8 w-[70px] py-0 pl-3 pr-7" value={v} onChange={(e) => setV(e.target.value)}>
-        {[0, 1, 2, 3, 4, 5, 6, 8, 10].map((n) => <option key={n} value={n}>{n}</option>)}
-      </select>
-      <label className="text-xs text-muted" htmlFor="mm">of which Medium+</label>
-      <select id="mm" className="input h-8 w-[70px] py-0 pl-3 pr-7" value={mm} onChange={(e) => setMm(e.target.value)} disabled={Number(v) === 0}>
-        {Array.from({ length: Math.max(1, Number(v)) + 1 }, (_, n) => n).map((n) => <option key={n} value={n}>{n}</option>)}
-      </select>
-      {dirty && <Button size="sm" type="submit">Save</Button>}
-    </form>
   )
 }

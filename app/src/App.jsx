@@ -88,7 +88,7 @@ export default function App() {
             <Route path="/team" element={<Team />} />
             <Route path="/daily" element={<Daily />} />
             <Route path="/people/:id" element={<Person />} />
-            {!me.realAdmin && <Route path="/my" element={<MyWork />} />}
+            <Route path="/my" element={<MyWork />} />
             <Route path="/reports" element={<Reports />} />
             <Route path="/profile" element={<Profile />} />
             {me.isManager && <Route path="/settings/*" element={<Settings />} />}

@@ -3,7 +3,7 @@
 // POST { user_id: "…" }        -> sync one trainer ("Sync" button)
 // POST { user_ids: ["…", …] }  -> sync several trainers ("Sync everyone" button for leads)
 // Who may call it: the schedule (with the secret kept in private.settings), or a signed-in user
-// (Clerk token): anyone for themselves, group leads for their members, admins for everyone.
+// (Clerk token): anyone for themselves, group leads for their members, admins for everyone but other admins.
 // Only public LeetCode data is read, and each person is synced at most once every 2 minutes.
 // LeetCode's public API returns only the last 20 accepted solutions, so the schedule runs often.
 import postgres from 'npm:postgres@3.4.5'
@@ -90,15 +90,20 @@ async function whoIsCalling(req: Request): Promise<Caller | null> {
     return null
   }
 }
-// The people (of those asked for) this user may sync: themselves, members of groups they lead, or anyone for admins
+// The people (of those asked for) this user may sync: themselves, members of groups they lead,
+// or (for admins) anyone except other admins, whose progress is private
 async function allowedIds(caller: { id: string; admin: boolean }, ids: string[]) {
-  if (caller.admin) return ids
+  if (caller.admin) {
+    const rows = await sql`select id from public.profiles where id = any(${ids}) and (id = ${caller.id} or role <> 'admin')`
+    return rows.map((r: { id: string }) => r.id)
+  }
   const rows = await sql`
     select p.id from public.profiles p
     where p.id = any(${ids})
       and (p.id = ${caller.id}
-           or exists (select 1 from public.group_members l join public.group_members m on m.group_id = l.group_id
-                      where l.user_id = ${caller.id} and l.is_lead and m.user_id = p.id))`
+           or (p.role <> 'admin'
+               and exists (select 1 from public.group_members l join public.group_members m on m.group_id = l.group_id
+                           where l.user_id = ${caller.id} and l.is_lead and m.user_id = p.id)))`
   return rows.map((r: { id: string }) => r.id)
 }
 
@@ -185,6 +190,9 @@ Deno.serve(async (req) => {
     if (caller.kind === 'user') {
       if (!ids) {
         if (!caller.admin) return json({ error: 'Only admins can sync everyone at once.' }, 403)
+        // everyone except other admins, whose progress is private
+        ids = (await sql`select id from public.profiles where leetcode_username is not null and (role <> 'admin' or id = ${caller.id})`)
+          .map((r: { id: string }) => r.id)
       } else {
         const allowed = await allowedIds(caller, ids)
         if (one && allowed.length === 0) return json({ error: 'You can only sync yourself or people in your groups.' }, 403)
@@ -198,7 +206,7 @@ Deno.serve(async (req) => {
                     and (s.last_attempt_at is null or s.last_attempt_at < now() - interval '2 minutes')`
       : await sql`select p.id, p.leetcode_username from public.profiles p
                   left join public.leetcode_stats s on s.user_id = p.id
-                  where p.leetcode_username is not null and p.role <> 'admin'
+                  where p.leetcode_username is not null
                     and (s.last_attempt_at is null or s.last_attempt_at < now() - interval '2 minutes')`
 
     if (one && people.length === 0) return json({ message: 'Already up to date (synced in the last 2 minutes).' })

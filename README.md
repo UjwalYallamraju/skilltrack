@@ -26,14 +26,15 @@ Live site: https://skilltrack-ruby.vercel.app
 ## Rules
 - Daily targets count on **working days**: Monday–Friday, not holidays, not the trainer's leave days. Streaks skip those days too.
 - A day is "on target" when the trainer solved their daily target and, if set, at least that many Medium or Hard problems.
-- Admins are not tracked. Trainers and leads can add their own leave; leads can add leave for people in their groups.
+- An admin's own LeetCode progress is private: only that admin sees it, on **My progress** (their own target, sync, calendar, topics, leave). The database enforces this (`can_see_progress()`, migration 009): other admins, group leads and teammates can't read, change or sync an admin's problems, totals, streak or leave. Admins never appear in Trainers, the Daily table, Reports or the leaderboard.
+- Trainers and leads can add their own leave; leads can add leave for people in their groups.
 - The LeetCode sync runs every 30 minutes (`supabase/schedule.sql`). LeetCode's public API only returns each person's last 20 accepted solutions, so a person who solves more than 20 between syncs can have some missed; **Sync** / **Sync everyone** or **Log problem** fill gaps.
 - Topics come from LeetCode's tags on each problem; older problems get topics filled in a few at a time by the sync.
 - Only the schedule or a signed-in user can trigger the sync. The schedule sends a secret stored in `private.settings` (not reachable through the website's API); the Sync buttons send the user's Clerk token, and the function checks it: anyone can sync themselves, group leads their members, admins everyone.
 - The website loads data page by page (1,000 rows at a time), so Supabase's row limit never cuts history short.
 
 ## Database changes
-Run the files in `supabase/migrations/` in order in the Supabase SQL Editor. `006_leetcode_plus.sql` adds leave, holidays, Medium+ targets, topics and sync status; `007_secure_sync.sql` adds the schedule's secret. Nothing is deleted: the old goals, notes and follow-ups tables are still there, just unused by the site.
+Run the files in `supabase/migrations/` in order in the Supabase SQL Editor. `006_leetcode_plus.sql` adds leave, holidays, Medium+ targets, topics and sync status; `007_secure_sync.sql` adds the schedule's secret; `008` the website-errors table; `009` makes admins' own progress private. Nothing is deleted: the old goals, notes and follow-ups tables are still there, just unused by the site.
 
 ## Change the website
 ```bash

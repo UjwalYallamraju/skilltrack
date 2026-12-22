@@ -76,7 +76,7 @@ function Members() {
                 <td className="px-4 py-2.5 text-muted">{groupNames(p.id).join(', ') || <span className="text-faint">None</span>}</td>
                 <td className="px-4 py-2.5">{p.leetcode_username ? `@${p.leetcode_username}` : <span className="text-faint">Not linked</span>}</td>
                 <td className="px-4 py-2.5">
-                  {p.role === 'admin' ? <span className="text-faint">Not tracked</span> : <select className="input h-9 w-[110px]" value={p.daily_target} aria-label={`Daily target for ${p.full_name}`}
+                  {p.role === 'admin' ? <span className="text-faint" title="Admins set their own target on My progress; only they can see it">Private</span> : <select className="input h-9 w-[110px]" value={p.daily_target} aria-label={`Daily target for ${p.full_name}`}
                     onChange={(e) => run(() => api.updateProfile(p.id, { daily_target: Number(e.target.value) }), 'Daily target saved', ['profiles', 'lcSummary'])}>
                     {Array.from({ length: 11 }, (_, i) => <option key={i} value={i}>{i === 0 ? 'None' : `${i} / day`}</option>)}
                   </select>}
@@ -393,7 +393,7 @@ function RolesHelp() {
   const roles = [
     { name: 'Trainer', who: 'Everyone', what: 'Tracks their own LeetCode, records their own leave and sees teammates in their groups.' },
     { name: 'Group lead', who: 'A trainer you mark as lead in Groups', what: 'Sees everyone in the groups they lead, sets their daily targets, records their leave and gets Reports.' },
-    { name: 'Admin', who: 'Chosen in the Role column below', what: 'Sees every trainer, manages groups, holidays and roles. Their own LeetCode is not tracked.' },
+    { name: 'Admin', who: 'Chosen in the Role column below', what: 'Sees every trainer, manages groups, holidays and roles. Their own LeetCode is private: only they can see it, on My progress.' },
   ]
   return (
     <div className="card p-5 flex flex-col gap-3">
