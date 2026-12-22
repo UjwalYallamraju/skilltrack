@@ -8,6 +8,18 @@ async function q(promise) {
   if (error) throw new Error(cleanError(error.message))
   return data
 }
+// Supabase returns at most 1,000 rows per request (its "Max rows" setting).
+// Fetch page by page until a page comes back empty, so nothing is silently cut off.
+const PAGE = 1000
+async function all(build) {
+  const out = []
+  for (let i = 0; i < 500; i++) {
+    const rows = await q(build().range(out.length, out.length + PAGE - 1))
+    if (rows.length === 0) break
+    out.push(...rows) // the next page starts right after the last row received, whatever the server's cap
+  }
+  return out
+}
 // Postgres raise messages come through as-is; keep them readable
 const cleanError = (m = '') => m.replace(/^.*?ERROR:\s*/, '').replace(/\s*CONTEXT:.*$/s, '')
 
@@ -15,7 +27,7 @@ const cleanError = (m = '') => m.replace(/^.*?ERROR:\s*/, '').replace(/\s*CONTEX
 export const ensureProfile = (fullName) => q(supabase.rpc('ensure_profile', { p_full_name: fullName || '' }))
 
 // ---------- people & groups ----------
-export const getProfiles = () => q(supabase.from('profiles').select('*').order('full_name'))
+export const getProfiles = () => all(() => supabase.from('profiles').select('*').order('full_name').order('id'))
 export const updateProfile = (id, fields) => q(supabase.from('profiles').update(fields).eq('id', id).select().single())
 
 export const getGroups = () =>
@@ -38,7 +50,7 @@ export const setGroupLead = (groupId, userId, isLead) =>
 export const getSettings = () => q(supabase.from('app_settings').select('*').eq('id', 1).single())
 export const updateSettings = (fields) => q(supabase.from('app_settings').update(fields).eq('id', 1))
 
-export const getLeave = () => q(supabase.from('leave_days').select('*').gte('day', addDays(todayIST(), -400)).order('day'))
+export const getLeave = () => all(() => supabase.from('leave_days').select('*').gte('day', addDays(todayIST(), -400)).order('day').order('user_id'))
 export const addLeave = (userId, days, note) =>
   q(supabase.from('leave_days').upsert(days.map((day) => ({ user_id: userId, day, note: note || null })), { onConflict: 'user_id,day', ignoreDuplicates: true }))
 export const removeLeave = (userId, day) => q(supabase.from('leave_days').delete().eq('user_id', userId).eq('day', day))
@@ -48,28 +60,31 @@ export const saveHoliday = (day, name) => q(supabase.from('holidays').upsert({ d
 export const deleteHoliday = (day) => q(supabase.from('holidays').delete().eq('day', day))
 
 // ---------- LeetCode ----------
-export const getLeetcodeSummary = () => q(supabase.from('leetcode_summary').select('*').order('full_name'))
-export const getSolvesSince = (days = 7, userId) => {
+export const getLeetcodeSummary = () => all(() => supabase.from('leetcode_summary').select('*').order('full_name').order('user_id'))
+export const getSolvesSince = (days = 7, userId) => all(() => {
   let query = supabase.from('leetcode_solves').select('*')
     .gte('solved_on', addDays(todayIST(), -(days - 1)))
     .order('created_at', { ascending: false })
+    .order('id')
   if (userId) query = query.eq('user_id', userId)
-  return q(query)
-}
+  return query
+})
 export const addSolve = (row) => q(supabase.from('leetcode_solves').insert({ ...row, source: 'manual' }))
 export const deleteSolve = (id) => q(supabase.from('leetcode_solves').delete().eq('id', id))
 
 // Ask the server to pull fresh numbers from LeetCode (Edge Function "leetcode-sync")
-export async function syncLeetcode(userId) {
-  const { data, error } = await supabase.functions.invoke('leetcode-sync', { body: userId ? { user_id: userId } : {} })
-  if (error) throw new Error('LeetCode sync is unavailable right now. Manual entries still count.')
-  return data
+// The function checks the signed-in user's token: you can sync yourself, and leads/admins their people
+async function invokeSync(body, fallback) {
+  const { data, error } = await supabase.functions.invoke('leetcode-sync', { body })
+  if (!error) return data
+  const status = error.context?.status
+  const msg = await error.context?.json?.().then((b) => b?.error).catch(() => null)
+  if (status === 401) throw new Error('Your session has expired. Refresh the page and try again.')
+  if (status === 403) throw new Error(msg || 'You can only sync yourself or people in your groups.')
+  throw new Error(fallback)
 }
-export async function syncMany(userIds) {
-  const { data, error } = await supabase.functions.invoke('leetcode-sync', { body: { user_ids: userIds } })
-  if (error) throw new Error('LeetCode sync is unavailable right now. Try again in a few minutes.')
-  return data
-}
+export const syncLeetcode = (userId) => invokeSync({ user_id: userId }, 'LeetCode sync is unavailable right now. Manual entries still count.')
+export const syncMany = (userIds) => invokeSync({ user_ids: userIds }, 'LeetCode sync is unavailable right now. Try again in a few minutes.')
 
 // ---------- helpers ----------
 export function slugify(s) {

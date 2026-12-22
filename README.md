@@ -29,9 +29,11 @@ Live site: https://skilltrack-ruby.vercel.app
 - Admins are not tracked. Trainers and leads can add their own leave; leads can add leave for people in their groups.
 - The LeetCode sync runs every 30 minutes (`supabase/schedule.sql`). LeetCode's public API only returns each person's last 20 accepted solutions, so a person who solves more than 20 between syncs can have some missed; **Sync** / **Sync everyone** or **Log problem** fill gaps.
 - Topics come from LeetCode's tags on each problem; older problems get topics filled in a few at a time by the sync.
+- Only the schedule or a signed-in user can trigger the sync. The schedule sends a secret stored in `private.settings` (not reachable through the website's API); the Sync buttons send the user's Clerk token, and the function checks it: anyone can sync themselves, group leads their members, admins everyone.
+- The website loads data page by page (1,000 rows at a time), so Supabase's row limit never cuts history short.
 
 ## Database changes
-Run the files in `supabase/migrations/` in order in the Supabase SQL Editor. `006_leetcode_plus.sql` adds leave, holidays, Medium+ targets, topics and sync status. Nothing is deleted: the old goals, notes and follow-ups tables are still there, just unused by the site.
+Run the files in `supabase/migrations/` in order in the Supabase SQL Editor. `006_leetcode_plus.sql` adds leave, holidays, Medium+ targets, topics and sync status; `007_secure_sync.sql` adds the schedule's secret. Nothing is deleted: the old goals, notes and follow-ups tables are still there, just unused by the site.
 
 ## Change the website
 ```bash
