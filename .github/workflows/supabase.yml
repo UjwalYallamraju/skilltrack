@@ -1,0 +1,55 @@
+# Applies new files in supabase/migrations/ and redeploys the LeetCode sync function
+# whenever they change on main. Needs two repository secrets (Settings > Secrets and variables > Actions):
+#   SUPABASE_ACCESS_TOKEN  - a personal access token from supabase.com/dashboard/account/tokens
+#   SUPABASE_DB_PASSWORD   - the database password (Project Settings > Database)
+# Until both are added, this workflow only prints a reminder and does nothing.
+name: Supabase
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/migrations/**'
+      - 'supabase/functions/**'
+      - 'supabase/config.toml'
+  workflow_dispatch:
+
+concurrency:
+  group: supabase-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      PROJECT_REF: kabbtpgvglxmmkaevbxy
+    steps:
+      - name: Check secrets
+        id: check
+        run: |
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ] || [ -z "$SUPABASE_DB_PASSWORD" ]; then
+            echo "::warning::Add SUPABASE_ACCESS_TOKEN and SUPABASE_DB_PASSWORD as repository secrets to turn on automatic Supabase updates."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.ready == 'true'
+      - uses: supabase/setup-cli@v1
+        if: steps.check.outputs.ready == 'true'
+        with:
+          version: 2.122.1
+      - name: Link project
+        if: steps.check.outputs.ready == 'true'
+        run: supabase link --project-ref "$PROJECT_REF"
+      - name: Show pending database changes
+        if: steps.check.outputs.ready == 'true'
+        run: supabase db push --dry-run
+      - name: Apply database changes
+        if: steps.check.outputs.ready == 'true'
+        run: supabase db push --yes
+      - name: Deploy sync function
+        if: steps.check.outputs.ready == 'true'
+        run: supabase functions deploy leetcode-sync --project-ref "$PROJECT_REF" --no-verify-jwt --use-api
